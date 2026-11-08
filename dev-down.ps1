@@ -1,2 +1,12 @@
 Write-Host "Остановка инфраструктуры..." -ForegroundColor Yellow
-docker compose --env-file .secrets/dev/.env down
+
+$envFile = if (Test-Path ".secrets/dev/.env")
+{
+    ".secrets/dev/.env"
+}
+else
+{
+    ".secrets/dev/.env.example"
+}
+
+docker compose --env-file $envFile down

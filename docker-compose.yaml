@@ -15,12 +15,12 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
       interval: 5s
       timeout: 5s
       retries: 5
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   # MongoDB (каталог товаров и шаблоны уведомлений)
   mongo:
@@ -33,12 +33,12 @@ services:
     volumes:
       - mongo_data:/data/db
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: [ "CMD", "mongosh", "--eval", "db.adminCommand('ping')" ]
       interval: 5s
       timeout: 5s
       retries: 5
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   # Redis (кэширование и распределенные блокировки)
   redis:
@@ -50,12 +50,12 @@ services:
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
       timeout: 5s
       retries: 5
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   redpanda-kafka:
     image: docker.redpanda.com/redpandadata/redpanda:v24.1.8
@@ -75,13 +75,13 @@ services:
     volumes:
       - redpanda_data:/var/lib/redpanda/data
     healthcheck:
-      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      test: [ "CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'" ]
       interval: 5s
       timeout: 5s
       retries: 10
       start_period: 10s
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   redpanda-kafka-console:
     image: docker.redpanda.com/redpandadata/console:v2.6.0
@@ -96,34 +96,41 @@ services:
       KAFKA_SCHEMAREGISTRY_ENABLED: "true"
       KAFKA_SCHEMAREGISTRY_URLS: http://redpanda-kafka:8081
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   # ------------------------------------------------------------------------
   # Микросервисы платформы
   # ------------------------------------------------------------------------
 
   api-gateway:
+    image: ecommerce-api-gateway:latest
     build:
       context: ./api-gateway
       dockerfile: Dockerfile
     container_name: ecommerce-api-gateway
     ports:
       - "8082:8082"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:8082/actuator/health || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     depends_on:
       redis:
         condition: service_healthy
       auth-service:
-        condition: service_started
+        condition: service_healthy
       user-service:
-        condition: service_started
+        condition: service_healthy
       product-service:
-        condition: service_started
+        condition: service_healthy
       inventory-service:
-        condition: service_started
+        condition: service_healthy
       order-service:
-        condition: service_started
+        condition: service_healthy
       notification-service:
-        condition: service_started
+        condition: service_healthy
     env_file:
       - .secrets/dev/.env
     environment:
@@ -136,15 +143,22 @@ services:
       NOTIFICATION_SERVICE_URL: http://notification-service:8087
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   auth-service:
+    image: ecommerce-auth-service:latest
     build:
       context: ./auth-service
       dockerfile: Dockerfile
     container_name: ecommerce-auth-service
     ports:
       - "8081:8081"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:8081/actuator/health || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -160,15 +174,22 @@ services:
       SCHEMA_REGISTRY_URL: http://redpanda-kafka:8081
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   user-service:
+    image: ecommerce-user-service:latest
     build:
       context: ./user-service
       dockerfile: Dockerfile
     container_name: ecommerce-user-service
     ports:
       - "8083:8083"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:8083/actuator/health || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -183,15 +204,22 @@ services:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: redpanda-kafka:9092
       SCHEMA_REGISTRY_URL: http://redpanda-kafka:8081
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   product-service:
+    image: ecommerce-product-service:latest
     build:
       context: ./product-service
       dockerfile: Dockerfile
     container_name: ecommerce-product-service
     ports:
       - "8084:8084"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:8084/actuator/health || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     depends_on:
       mongo:
         condition: service_healthy
@@ -203,19 +231,25 @@ services:
       SPRING_DATA_MONGODB_URI: mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongo:27017/product_db?authSource=admin
       SPRING_DATA_REDIS_HOST: redis
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   inventory-service:
+    image: ecommerce-inventory-service:latest
     build:
       context: ./inventory-service
       dockerfile: Dockerfile
     container_name: ecommerce-inventory-service
     ports:
       - "8085:8085"
+      - "9090:9090"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:8085/actuator/health || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     env_file:
       - .secrets/dev/.env
@@ -223,24 +257,32 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/inventory_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
-      SPRING_DATA_REDIS_HOST: redis
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   order-service:
+    image: ecommerce-order-service:latest
     build:
       context: ./order-service
       dockerfile: Dockerfile
     container_name: ecommerce-order-service
     ports:
       - "8086:8086"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:8086/actuator/health || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
       redpanda-kafka:
         condition: service_healthy
       inventory-service:
-        condition: service_started
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
     env_file:
       - .secrets/dev/.env
     environment:
@@ -251,17 +293,24 @@ services:
       SCHEMA_REGISTRY_URL: http://redpanda-kafka:8081
       INVENTORY_SERVICE_GRPC_HOST: inventory-service
       INVENTORY_SERVICE_GRPC_PORT: 9090
-
+      PRODUCT_SERVICE_URL: http://product-service:8084
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
   notification-service:
+    image: ecommerce-notification-service:latest
     build:
       context: ./notification-service
       dockerfile: Dockerfile
     container_name: ecommerce-notification-service
     ports:
       - "8087:8087"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:8087/actuator/health || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     depends_on:
       mongo:
         condition: service_healthy
@@ -277,7 +326,7 @@ services:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: redpanda-kafka:9092
       SCHEMA_REGISTRY_URL: http://redpanda-kafka:8081
     networks:
-      - e-commerce-project
+      - ecommerce-project
 
 volumes:
   postgres_data:
@@ -286,5 +335,5 @@ volumes:
   redpanda_data:
 
 networks:
-  e-commerce-project:
+  ecommerce-project:
     driver: "bridge"

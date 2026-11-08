@@ -8,16 +8,13 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.springdoc.openapi.starter.webmvc.ui)
 
+    // gRPC
+    implementation(libs.grpc.server.spring.boot.starter)
+
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.flyway.core)
     implementation(libs.flyway.database.postgresql)
     runtimeOnly(libs.postgresql)
-
-    // gRPC
-    implementation(libs.grpc.server.spring.boot.starter)
-
-    // Redis
-    implementation(libs.spring.boot.starter.data.redis)
 
     // Testcontainers
     testImplementation(libs.spring.boot.testcontainers)
