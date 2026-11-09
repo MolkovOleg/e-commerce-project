@@ -47,7 +47,7 @@ public class User {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     @Builder.Default
-    private UserStatus status = UserStatus.ACTIVE;
+    private UserStatus status = UserStatus.PENDING;
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(
@@ -58,6 +58,9 @@ public class User {
     @Enumerated(EnumType.STRING)
     @Builder.Default
     private Set<Role> roles = new HashSet<>();
+
+    @Column(name = "confirmation_token", length = 128)
+    private String confirmationToken;
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)

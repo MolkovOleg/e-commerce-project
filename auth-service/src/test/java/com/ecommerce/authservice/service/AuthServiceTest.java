@@ -13,15 +13,19 @@ import com.ecommerce.authservice.repository.RefreshTokenRepository;
 import com.ecommerce.authservice.repository.UserRepository;
 import com.ecommerce.authservice.security.JwtService;
 import com.ecommerce.common.event.UserCreatedEvent;
+import com.ecommerce.common.exception.ConflictException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.LockedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -80,11 +84,12 @@ class AuthServiceTest {
                 .id(userId)
                 .email("test@example.com")
                 .passwordHash("hashed_pass")
-                .status(UserStatus.ACTIVE)
+                .status(UserStatus.PENDING)
                 .roles(Set.of(Role.ROLE_USER))
+                .confirmationToken("test-confirmation-token")
                 .build();
 
-        when(userRepository.save(any(User.class))).thenReturn(savedUser);
+        when(userRepository.saveAndFlush(any(User.class))).thenReturn(savedUser);
         when(kafkaTemplate.send(any(), any(), any()))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(jwtService.generateAccessToken(any(User.class))).thenReturn("access_token_mock");
@@ -110,12 +115,28 @@ class AuthServiceTest {
         when(userRepository.existsByEmail("existing@example.com")).thenReturn(true);
 
         assertThatThrownBy(() -> authService.register(request))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("User with email " + request.email() + " already exists");
     }
 
     @Test
-    @DisplayName("Успешный вход (login)")
+    @DisplayName("Параллельная регистрация с коллизией в БД выбрасывает ConflictException")
+    void testRegisterConcurrentDuplicateThrowsConflictException() {
+        RegisterRequest request = new RegisterRequest(
+                "concurrent@example.com",
+                "Password123!");
+
+        when(userRepository.existsByEmail("concurrent@example.com")).thenReturn(false);
+        when(passwordEncoder.encode("Password123!")).thenReturn("hashed_pass");
+        when(userRepository.saveAndFlush(any(User.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate key value violates unique constraint"));
+        assertThatThrownBy(() -> authService.register(request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("User with email " + request.email() + " already exists");
+    }
+
+    @Test
+    @DisplayName("Успешный вход (login) подтвержденного пользователя")
     void testLoginSuccessfulAuthResponse() {
         LoginRequest request = new LoginRequest(
                 "test@example.com",
@@ -124,6 +145,7 @@ class AuthServiceTest {
         User user = User.builder()
                 .id(UUID.randomUUID())
                 .email("test@example.com")
+                .status(UserStatus.ACTIVE)
                 .roles(Set.of(Role.ROLE_USER))
                 .build();
 
@@ -141,6 +163,42 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("Вход неподтвержденного пользователя (PENDING) выбрасывает DisabledException")
+    void testLoginPendingUserThrowsDisabledException() {
+        LoginRequest request = new LoginRequest("pending@example.com", "Password123!");
+        User pendingUser = User.builder()
+                .id(UUID.randomUUID())
+                .email("pending@example.com")
+                .status(UserStatus.PENDING)
+                .roles(Set.of(Role.ROLE_USER))
+                .build();
+
+        when(userRepository.findByEmail("pending@example.com")).thenReturn(Optional.of(pendingUser));
+
+        assertThatThrownBy(() -> authService.login(request))
+                .isInstanceOf(DisabledException.class)
+                .hasMessageContaining("User account is not activated");
+    }
+
+    @Test
+    @DisplayName("Вход заблокированного пользователя выбрасывает LockedException")
+    void testLoginBlockedUserThrowsLockedException() {
+        LoginRequest request = new LoginRequest("blocked@example.com", "Password123!");
+        User blockedUser = User.builder()
+                .id(UUID.randomUUID())
+                .email("blocked@example.com")
+                .status(UserStatus.BLOCKED)
+                .roles(Set.of(Role.ROLE_USER))
+                .build();
+
+        when(userRepository.findByEmail("blocked@example.com")).thenReturn(Optional.of(blockedUser));
+
+        assertThatThrownBy(() -> authService.login(request))
+                .isInstanceOf(LockedException.class)
+                .hasMessageContaining("User account is blocked");
+    }
+
+    @Test
     @DisplayName("Вход с неверным паролем выбрасывает исключение")
     void testLoginBadCredentialsThrowsException() {
         LoginRequest request = new LoginRequest(
@@ -155,13 +213,14 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("Успешное обновление токена")
+    @DisplayName("Успешное обновление токена активного пользователя")
     void testRefreshTokenSuccessful() {
         UUID userId = UUID.randomUUID();
 
         User user = User.builder()
                 .id(userId)
                 .email("test@example.com")
+                .status(UserStatus.ACTIVE)
                 .roles(Set.of(Role.ROLE_USER))
                 .build();
 
@@ -188,6 +247,56 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("Неуспешное обновление токена неподтвержденного пользователя выбрасывает DisabledException")
+    void testRefreshTokenPendingUserThrowsDisabledException() {
+        User pendingUser = User.builder()
+                .id(UUID.randomUUID())
+                .email("pending@example.com")
+                .status(UserStatus.PENDING)
+                .build();
+
+        RefreshToken validToken = RefreshToken.builder()
+                .tokenHash("valid_token")
+                .user(pendingUser)
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .revoked(false)
+                .build();
+
+        when(refreshTokenRepository.findByTokenHash("valid_token")).thenReturn(Optional.of(validToken));
+
+        RefreshTokenRequest request = new RefreshTokenRequest("valid_token");
+
+        assertThatThrownBy(() -> authService.refreshToken(request))
+                .isInstanceOf(DisabledException.class)
+                .hasMessageContaining("User account is not activated.");
+    }
+
+    @Test
+    @DisplayName("Неуспешное обновление токена заблокированного пользователя выбрасывает LockedException")
+    void testRefreshTokenBlockedUserThrowsDisabledException() {
+        User pendingUser = User.builder()
+                .id(UUID.randomUUID())
+                .email("pending@example.com")
+                .status(UserStatus.BLOCKED)
+                .build();
+
+        RefreshToken validToken = RefreshToken.builder()
+                .tokenHash("valid_token")
+                .user(pendingUser)
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .revoked(false)
+                .build();
+
+        when(refreshTokenRepository.findByTokenHash("valid_token")).thenReturn(Optional.of(validToken));
+
+        RefreshTokenRequest request = new RefreshTokenRequest("valid_token");
+
+        assertThatThrownBy(() -> authService.refreshToken(request))
+                .isInstanceOf(LockedException.class)
+                .hasMessageContaining("User account is blocked");
+    }
+
+    @Test
     @DisplayName("Обновление отозванного или просроченного токена выбрасывает исключение")
     void testRefreshTokenRevokedOrExpiredThrowsException() {
         RefreshToken revokedToken = RefreshToken.builder()
@@ -205,5 +314,23 @@ class AuthServiceTest {
                 .hasMessageContaining("revoked or expired");
     }
 
+    @Test
+    @DisplayName("Успешное подтверждение регистрации пользователя")
+    void testConfirmRegistrationSuccessful() {
+        String token = "valid-token";
+        User user = User.builder()
+                .id(UUID.randomUUID())
+                .email("test@example.com")
+                .status(UserStatus.PENDING)
+                .confirmationToken(token)
+                .build();
 
+        when(userRepository.findByConfirmationToken(token)).thenReturn(Optional.of(user));
+
+        authService.confirmRegistration(token);
+
+        assertThat(user.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(user.getConfirmationToken()).isNull();
+        verify(userRepository).save(user);
+    }
 }
