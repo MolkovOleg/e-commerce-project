@@ -22,8 +22,12 @@ dependencies {
     api(libs.protobuf.java)
     api(libs.grpc.protobuf)
     api(libs.grpc.stub)
+
     compileOnly(libs.jakarta.annotations.api)
     compileOnly(libs.javax.annotations.api)
+
+    compileOnly(libs.spring.boot.starter.web)
+    compileOnly("org.springframework:spring-tx")
 }
 
 avro {
