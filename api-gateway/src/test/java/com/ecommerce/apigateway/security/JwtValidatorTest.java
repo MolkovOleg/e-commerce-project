@@ -58,7 +58,7 @@ class JwtValidatorTest {
     @DisplayName("Извлечение userId и ролей из токена")
     void testExtractClaims() {
         String token = Jwts.builder()
-                .subject("test-user")
+                .subject("test-user@example.com")
                 .claim("userId", "user-uuid-12345")
                 .claim("roles", List.of("ROLE_USER, ROLE_ADMIN"))
                 .expiration(new Date(System.currentTimeMillis() + 60_000))
@@ -66,9 +66,9 @@ class JwtValidatorTest {
                 .compact();
 
         assertThat(jwtValidator.extractUserId(token)).isEqualTo("user-uuid-12345");
+        assertThat(jwtValidator.extractEmail(token)).isEqualTo("test-user@example.com");
         assertThat(jwtValidator.extractRoles(token)).containsExactly("ROLE_USER, ROLE_ADMIN");
     }
-
 
 
 }
