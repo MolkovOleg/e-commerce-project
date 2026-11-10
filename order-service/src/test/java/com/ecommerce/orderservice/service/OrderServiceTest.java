@@ -1,5 +1,7 @@
 package com.ecommerce.orderservice.service;
 
+import com.ecommerce.orderservice.client.ProductClient;
+import com.ecommerce.orderservice.client.ProductDetailsResponse;
 import com.ecommerce.orderservice.domain.Order;
 import com.ecommerce.orderservice.domain.OrderItem;
 import com.ecommerce.orderservice.domain.OrderStatus;
@@ -52,6 +54,9 @@ class OrderServiceTest {
     @Mock
     private InventoryGrpcClient inventoryGrpcClient;
 
+    @Mock
+    private ProductClient productClient;
+
     private OrderService orderService;
 
     @BeforeEach
@@ -62,6 +67,7 @@ class OrderServiceTest {
                 orderRepository,
                 outboxMessageRepository,
                 inventoryGrpcClient,
+                productClient,
                 objectMapper
         );
     }
@@ -75,6 +81,13 @@ class OrderServiceTest {
                         "SKU-100", 100, new BigDecimal("200.00")
                 )));
 
+        when(productClient.getPublishedProduct("SKU-100")).thenReturn(
+                new ProductDetailsResponse(
+                        "SKU-100",
+                        "Product-100",
+                        new BigDecimal("200.00"),
+                        "PUBLISHED")
+        );
         when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenReturn(true);
         when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -102,6 +115,13 @@ class OrderServiceTest {
                         "SKU-100", 100, new BigDecimal("200.00")
                 )));
 
+        when(productClient.getPublishedProduct("SKU-100")).thenReturn(
+                new ProductDetailsResponse(
+                        "SKU-100",
+                        "Product-100",
+                        new BigDecimal("200.00"),
+                        "PUBLISHED")
+        );
         when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenReturn(false);
         when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -110,6 +130,22 @@ class OrderServiceTest {
         assertThat(response.status()).isEqualTo(OrderStatus.CANCELLED);
         assertThat(response.cancelReason()).isEqualTo("Insufficient stock or unavailable");
         verify(outboxMessageRepository, never()).save(any(OutboxMessage.class));
+    }
+
+    @Test
+    @DisplayName("Создание заказа: товар не найден в каталоге и выбрасывает NoSuchElementException")
+    void createOrderShouldThrowExceptionWhenProductNotFound() {
+        UUID userId = UUID.randomUUID();
+        CreateOrderRequest request = new CreateOrderRequest(
+                List.of(new OrderItemRequest("UNKNOWN-SKU", 1, null))
+        );
+
+        when(productClient.getPublishedProduct("UNKNOWN-SKU"))
+                .thenThrow(new NoSuchElementException("Product not found with id=UNKNOWN-SKU"));
+
+        assertThatThrownBy(() -> orderService.createOrder(userId, request))
+                .isInstanceOf(NoSuchElementException.class)
+                .hasMessageContaining("UNKNOWN-SKU");
     }
 
     @Test

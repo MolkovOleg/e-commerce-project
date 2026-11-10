@@ -1,5 +1,7 @@
 package com.ecommerce.orderservice.service;
 
+import com.ecommerce.orderservice.client.ProductClient;
+import com.ecommerce.orderservice.client.ProductDetailsResponse;
 import com.ecommerce.orderservice.domain.Order;
 import com.ecommerce.orderservice.domain.OrderStatus;
 import com.ecommerce.orderservice.domain.OutboxMessage;
@@ -60,12 +62,43 @@ class OrderServiceIT {
     private InventoryGrpcClient inventoryGrpcClient;
 
     @MockBean
+    private ProductClient productClient;
+
+    @MockBean
     private KafkaTemplate<String, Object> kafkaTemplate;
 
     @BeforeEach
     void setUp() {
         outboxMessageRepository.deleteAll();
         orderRepository.deleteAll();
+
+        when(productClient.getPublishedProduct("SKU-100")).thenReturn(
+                new ProductDetailsResponse("SKU-100",
+                        "Product 100",
+                        new BigDecimal("1500.00"),
+                        "PUBLISHED")
+        );
+
+        when(productClient.getPublishedProduct("SKU-200")).thenReturn(
+                new ProductDetailsResponse("SKU-200",
+                        "Product 200",
+                        new BigDecimal("2000.00"),
+                        "PUBLISHED")
+        );
+
+        when(productClient.getPublishedProduct("SKU-SAGA-ORDER")).thenReturn(
+                new ProductDetailsResponse("SKU-SAGA-ORDER",
+                        "Product SAGA",
+                        new BigDecimal("3500.00"),
+                        "PUBLISHED")
+        );
+
+        when(productClient.getPublishedProduct("SKU-PUBLISH-100")).thenReturn(
+                new ProductDetailsResponse("SKU-PUBLISH-100",
+                        "Product Publish",
+                        new BigDecimal("1500.00"),
+                        "PUBLISHED")
+        );
     }
 
     @Test

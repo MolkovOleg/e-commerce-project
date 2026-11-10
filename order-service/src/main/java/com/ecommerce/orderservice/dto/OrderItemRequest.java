@@ -14,8 +14,6 @@ public record OrderItemRequest(
         @Positive(message = "Quantity must be positive")
         Integer quantity,
 
-        @NotNull(message = "Price is required")
-        @Positive(message = "Price must be positive")
         BigDecimal price
 ) {
 }

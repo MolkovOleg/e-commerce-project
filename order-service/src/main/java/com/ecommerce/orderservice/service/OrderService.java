@@ -1,5 +1,7 @@
 package com.ecommerce.orderservice.service;
 
+import com.ecommerce.orderservice.client.ProductClient;
+import com.ecommerce.orderservice.client.ProductDetailsResponse;
 import com.ecommerce.orderservice.domain.Order;
 import com.ecommerce.orderservice.domain.OrderItem;
 import com.ecommerce.orderservice.domain.OrderStatus;
@@ -40,6 +42,7 @@ public class OrderService {
     private final OrderRepository orderRepository;
     private final OutboxMessageRepository outboxMessageRepository;
     private final InventoryGrpcClient inventoryGrpcClient;
+    private final ProductClient productClient;
     private final ObjectMapper objectMapper;
 
     /**
@@ -60,15 +63,20 @@ public class OrderService {
         BigDecimal totalAmount = BigDecimal.ZERO;
 
         for (var itemReq : request.items()) {
+
+            // Валидация товара в каталоге и получение актуальной цены из product-service
+            ProductDetailsResponse product = productClient.getPublishedProduct(itemReq.stockId());
+            BigDecimal itemPrice = product.price();
+
             OrderItem item = OrderItem.builder()
                     .stockId(itemReq.stockId())
                     .quantity(itemReq.quantity())
-                    .price(itemReq.price())
+                    .price(itemPrice)
                     .build();
 
             order.addItem(item);
 
-            BigDecimal itemTotal = itemReq.price().multiply(BigDecimal.valueOf(itemReq.quantity()));
+            BigDecimal itemTotal = itemPrice.multiply(BigDecimal.valueOf(itemReq.quantity()));
             totalAmount = totalAmount.add(itemTotal);
         }
 
@@ -78,7 +86,7 @@ public class OrderService {
         boolean stockReserved = inventoryGrpcClient.reserveStock(orderId.toString(), order.getItems());
 
         if (!stockReserved) {
-            log.warn("SAGA: Inventory reservation failed for orderId={}. Cancelling order...",  orderId);
+            log.warn("SAGA: Inventory reservation failed for orderId={}. Cancelling order...", orderId);
 
             order.setStatus(OrderStatus.CANCELLED);
             order.setCancelReason("Insufficient stock or unavailable");
@@ -97,9 +105,9 @@ public class OrderService {
 
             return mapToOrderResponse(reservedOrder);
         } catch (Exception ex) {
-           log.error("Failed to save order with orderId={} in DB after stock reservation. Use SAGA compensation", orderId, ex);
-           inventoryGrpcClient.releaseStock(orderId.toString());
-           throw ex;
+            log.error("Failed to save order with orderId={} in DB after stock reservation. Use SAGA compensation", orderId, ex);
+            inventoryGrpcClient.releaseStock(orderId.toString());
+            throw ex;
         }
     }
 
@@ -205,9 +213,9 @@ public class OrderService {
                     .build();
 
             outboxMessageRepository.save(outboxMessage);
-            log.debug("Outbox message saved for aggregateId={}, topic={}",  aggregateId, topic);
+            log.debug("Outbox message saved for aggregateId={}, topic={}", aggregateId, topic);
         } catch (JsonProcessingException ex) {
-            log.error("Failed to serialize outbox payload for aggregateId={}",  aggregateId, ex);
+            log.error("Failed to serialize outbox payload for aggregateId={}", aggregateId, ex);
             throw new RuntimeException("Error serializing outbox event", ex);
         }
     }

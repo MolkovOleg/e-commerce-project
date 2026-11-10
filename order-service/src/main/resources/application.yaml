@@ -52,3 +52,7 @@ springdoc:
 outbox:
   scheduler:
     fixed-delay: 2000
+
+product:
+  service:
+    url: ${PRODUCT_SERVICE_URL:http://127.0.0.1:8084}
