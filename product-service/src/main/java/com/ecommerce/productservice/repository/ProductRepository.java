@@ -24,5 +24,5 @@ public interface ProductRepository extends MongoRepository<Product, String> {
     );
 
     // Полнотекстовый поиск
-    Page<Product> findAllBy(TextCriteria criteria,  Pageable pageable);
+    Page<Product> findAllByStatus(ProductStatus status, TextCriteria criteria, Pageable pageable);
 }

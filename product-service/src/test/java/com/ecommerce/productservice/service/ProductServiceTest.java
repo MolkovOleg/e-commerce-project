@@ -16,6 +16,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.TextCriteria;
 
 import java.math.BigDecimal;
@@ -37,6 +39,9 @@ class ProductServiceTest {
 
     @Mock
     private ProductRepository productRepository;
+
+    @Mock
+    private MongoTemplate mongoTemplate;
 
     @InjectMocks
     private ProductService productService;
@@ -100,6 +105,24 @@ class ProductServiceTest {
     }
 
     @Test
+    @DisplayName("Поиск продукта по ID: продукт существует, но не опубликован (DRAFT)")
+    void testGetProductByIdNotPublishedThrowsNoSuchElementException() {
+        Product product = Product.builder()
+                .id("prod-123")
+                .name("iPhone 15")
+                .category("Smartphones")
+                .price(BigDecimal.valueOf(999.00))
+                .status(ProductStatus.DRAFT)
+                .build();
+
+        when(productRepository.findById("prod-123")).thenReturn(Optional.of(product));
+
+        assertThatThrownBy(() -> productService.getProductById("prod-123"))
+                .isInstanceOf(NoSuchElementException.class)
+                .hasMessageContaining("Product with id=prod-123 not found");
+    }
+
+    @Test
     @DisplayName("Поиск продукта по несуществующему ID: NoSuchElementException")
     void testGetProductByIdNotFoundReturnsNoSuchElementException() {
         when(productRepository.findById("unknown-id")).thenReturn(Optional.empty());
@@ -119,7 +142,7 @@ class ProductServiceTest {
                 .category("Smartphones")
                 .price(BigDecimal.valueOf(999.00))
                 .attributes(Map.of("ram", "8GB", "memory", "512GB"))
-                .status(ProductStatus.DRAFT)
+                .status(ProductStatus.PUBLISHED)
                 .build();
 
         when(productRepository.findById("prod-123")).thenReturn(Optional.of(product));
@@ -162,7 +185,6 @@ class ProductServiceTest {
                 .build();
 
         when(productRepository.findById("prod-123")).thenReturn(Optional.of(product));
-
         when(productRepository.save(any(Product.class))).thenReturn(product);
 
         ProductResponse response = productService.changeStatus("prod-123", ProductStatus.PUBLISHED);
@@ -203,15 +225,11 @@ class ProductServiceTest {
                 .build();
 
         Pageable pageable = PageRequest.of(0, 10);
-        Page<Product> page = new PageImpl<>(List.of(product), pageable, 1);
 
-        when(productRepository.findByStatusAndCategoryAndPriceBetween(
-                ProductStatus.PUBLISHED,
-                "Smartphones",
-                BigDecimal.valueOf(500.0),
-                BigDecimal.valueOf(1500.0),
-                pageable
-        )).thenReturn(page);
+        when(mongoTemplate.find(any(Query.class), eq(Product.class)))
+                .thenReturn(List.of(product));
+        when(mongoTemplate.count(any(Query.class), eq(Product.class)))
+                .thenReturn(1L);
 
         Page<ProductResponse> result = productService.getPublicCatalog(
                 "Smartphones",
@@ -237,16 +255,36 @@ class ProductServiceTest {
                 .build();
 
         Pageable pageable = PageRequest.of(0, 10);
-        Page<Product> page = new PageImpl<>(List.of(product), pageable, 1);
 
-        when(productRepository.findByStatus(ProductStatus.PUBLISHED, pageable))
-                .thenReturn(page);
+        when(mongoTemplate.find(any(Query.class), eq(Product.class)))
+                .thenReturn(List.of(product));
+        when(mongoTemplate.count(any(Query.class), eq(Product.class)))
+                .thenReturn(1L);
 
-        Page<ProductResponse> result = productService.getPublicCatalog(null, null, null, pageable);
+        Page<ProductResponse> result = productService.getPublicCatalog(
+                null,
+                null,
+                null,
+                pageable
+        );
 
         assertThat(result).isNotNull();
         assertThat(result.getContent()).hasSize(1);
         assertThat(result.getContent().getFirst().name()).isEqualTo("MacBook Pro 16");
+    }
+
+    @Test
+    @DisplayName("Некоректный диапозон цен (minPrice > maxPrice) выбрасывает IllegalArgumentException")
+    void testGetPublicCatalogInvalidPriceRangeThrowException() {
+        Pageable pageable = PageRequest.of(0, 10);
+
+        assertThatThrownBy(() -> productService.getPublicCatalog(
+                null,
+                BigDecimal.valueOf(1500.0),
+                BigDecimal.valueOf(1000.0),
+                pageable
+        )).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("minPrice cannot be greater than maxPrice");
     }
 
     @Test
@@ -263,7 +301,7 @@ class ProductServiceTest {
         Pageable pageable = PageRequest.of(0, 10);
         Page<Product> page = new PageImpl<>(List.of(product), pageable, 1);
 
-        when(productRepository.findAllBy(any(TextCriteria.class), eq(pageable)))
+        when(productRepository.findAllByStatus(eq(ProductStatus.PUBLISHED), any(TextCriteria.class), eq(pageable)))
                 .thenReturn(page);
 
         Page<ProductResponse> result = productService.searchProductsByText("iPhone", pageable);
@@ -272,6 +310,6 @@ class ProductServiceTest {
         assertThat(result.getContent()).hasSize(1);
         assertThat(result.getContent().getFirst().name()).isEqualTo("iPhone 15 Pro Max");
 
-        verify(productRepository).findAllBy(any(TextCriteria.class), eq(pageable));
+        verify(productRepository).findAllByStatus(eq(ProductStatus.PUBLISHED), any(TextCriteria.class), eq(pageable));
     }
 }
