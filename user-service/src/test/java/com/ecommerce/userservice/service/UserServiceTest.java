@@ -1,5 +1,7 @@
 package com.ecommerce.userservice.service;
 
+import com.ecommerce.common.event.UserRolesUpdatedEvent;
+import com.ecommerce.common.security.Role;
 import com.ecommerce.userservice.domain.UserAddress;
 import com.ecommerce.userservice.domain.UserProfile;
 import com.ecommerce.userservice.domain.UserProfileStatus;
@@ -16,12 +18,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.kafka.core.KafkaTemplate;
 
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,6 +43,9 @@ class UserServiceTest {
     @Mock
     private UserAddressRepository userAddressRepository;
 
+    @Mock
+    private KafkaTemplate<String, UserRolesUpdatedEvent> kafkaTemplate;
+
     @InjectMocks
     private UserService userService;
 
@@ -54,7 +61,7 @@ class UserServiceTest {
                 .lastName("lastName")
                 .phone("123456789")
                 .status(UserProfileStatus.ACTIVE)
-                .roles(Set.of("ROLE_USER"))
+                .roles(Set.of(Role.ROLE_USER))
                 .build();
 
         when(userProfileRepository.findById(userId)).thenReturn(Optional.of(profile));
@@ -127,7 +134,7 @@ class UserServiceTest {
         List<AddressResponse> addresses = userService.getAddresses(userId);
 
         assertThat(addresses).hasSize(1);
-        assertThat(addresses.get(0).city()).isEqualTo("Moscow");
+        assertThat(addresses.getFirst().city()).isEqualTo("Moscow");
     }
 
     @Test
@@ -193,7 +200,7 @@ class UserServiceTest {
 
         assertThatThrownBy(() -> userService.deleteAddress(addressId, userId))
                 .isInstanceOf(NoSuchElementException.class)
-                .hasMessageContaining("Address not found with id=" +  addressId + " for user=" + userId);
+                .hasMessageContaining("Address not found with id=" + addressId + " for user=" + userId);
         verify(userAddressRepository, never()).delete(any());
     }
 
@@ -204,15 +211,17 @@ class UserServiceTest {
 
         UserProfile profile = UserProfile.builder()
                 .id(userId)
-                .roles(Set.of("ROLE_USER"))
+                .roles(Set.of(Role.ROLE_USER))
                 .build();
 
         when(userProfileRepository.findById(userId)).thenReturn(Optional.of(profile));
+        when(kafkaTemplate.send(any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
 
-        UpdateRolesRequest request = new UpdateRolesRequest(Set.of("ROLE_USER", "ROLE_ADMIN"));
+        UpdateRolesRequest request = new UpdateRolesRequest(Set.of(Role.ROLE_USER, Role.ROLE_ADMIN));
         UserProfileResponse response = userService.updateRoles(userId, request);
 
-        assertThat(response.roles()).containsExactlyInAnyOrder("ROLE_USER", "ROLE_ADMIN");
+        assertThat(response.roles()).containsExactlyInAnyOrder(Role.ROLE_USER, Role.ROLE_ADMIN);
     }
 
 }

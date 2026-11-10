@@ -2,7 +2,6 @@ package com.ecommerce.authservice.service;
 
 import com.ecommerce.authservice.config.JwtConfig;
 import com.ecommerce.authservice.domain.RefreshToken;
-import com.ecommerce.authservice.domain.Role;
 import com.ecommerce.authservice.domain.User;
 import com.ecommerce.authservice.domain.UserStatus;
 import com.ecommerce.authservice.dto.AuthResponse;
@@ -14,6 +13,7 @@ import com.ecommerce.authservice.repository.UserRepository;
 import com.ecommerce.authservice.security.JwtService;
 import com.ecommerce.common.event.UserCreatedEvent;
 import com.ecommerce.common.exception.ConflictException;
+import com.ecommerce.common.security.Role;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;

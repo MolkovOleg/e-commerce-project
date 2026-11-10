@@ -1,4 +1,4 @@
-package com.ecommerce.authservice.domain;
+package com.ecommerce.common.security;
 
 public enum Role {
     ROLE_USER,

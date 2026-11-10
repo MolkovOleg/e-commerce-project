@@ -1,5 +1,7 @@
 package com.ecommerce.productservice.controller;
 
+import com.ecommerce.common.security.Role;
+import com.ecommerce.common.security.RoleChecker;
 import com.ecommerce.productservice.domain.ProductStatus;
 import com.ecommerce.productservice.dto.ProductCreateRequest;
 import com.ecommerce.productservice.dto.ProductResponse;
@@ -22,6 +24,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -64,31 +67,41 @@ public class ProductController {
     @PostMapping
     @Operation(summary = "Create a new product draft (Managers / Admins)")
     public ResponseEntity<ProductResponse> createProduct(
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String rolesHeader,
             @Valid @RequestBody ProductCreateRequest request) {
-        return ResponseEntity.
-                status(HttpStatus.CREATED)
+        RoleChecker.requireAnyRole(rolesHeader, Role.ROLE_MANAGER, Role.ROLE_ADMIN);
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
                 .body(productService.createProduct(request));
     }
 
     @PutMapping("/{id}")
+    @Operation(summary = "Update product details (Managers / Admins)")
     public ResponseEntity<ProductResponse> updateProduct(
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String rolesHeader,
             @PathVariable String id,
             @Valid @RequestBody ProductUpdateRequest request) {
-
+        RoleChecker.requireAnyRole(rolesHeader, Role.ROLE_MANAGER, Role.ROLE_ADMIN);
         return ResponseEntity.
                 ok(productService.updateProduct(id, request));
     }
 
     @PatchMapping("/{id}/status")
+    @Operation(summary = "Change product status (Managers / Admins)")
     public ResponseEntity<ProductResponse> changeStatus(
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String rolesHeader,
             @PathVariable String id,
             @RequestParam ProductStatus status) {
+        RoleChecker.requireAnyRole(rolesHeader, Role.ROLE_MANAGER, Role.ROLE_ADMIN);
         return ResponseEntity.ok(productService.changeStatus(id, status));
     }
 
     @DeleteMapping("/{id}")
+    @Operation(summary = "Delete product (Managers / Admins)")
     public ResponseEntity<Void> deleteProduct(
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String roleHeader,
             @PathVariable String id) {
+        RoleChecker.requireAnyRole(roleHeader, Role.ROLE_MANAGER, Role.ROLE_ADMIN);
         productService.deleteProduct(id);
         return ResponseEntity.noContent().build();
     }

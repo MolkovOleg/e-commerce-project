@@ -1,5 +1,6 @@
 package com.ecommerce.userservice.dto;
 
+import com.ecommerce.common.security.Role;
 import com.ecommerce.userservice.domain.UserProfileStatus;
 import lombok.Builder;
 
@@ -16,7 +17,7 @@ public record UserProfileResponse(
         String lastName,
         String phone,
         UserProfileStatus status,
-        Set<String> roles,
+        Set<Role> roles,
         List<AddressResponse> addresses,
         Instant createdAt,
         Instant updatedAt

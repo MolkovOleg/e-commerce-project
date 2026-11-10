@@ -1,5 +1,7 @@
 package com.ecommerce.userservice.service;
 
+import com.ecommerce.common.event.UserRolesUpdatedEvent;
+import com.ecommerce.common.security.Role;
 import com.ecommerce.userservice.domain.UserAddress;
 import com.ecommerce.userservice.domain.UserProfile;
 import com.ecommerce.userservice.dto.AddressRequest;
@@ -11,9 +13,11 @@ import com.ecommerce.userservice.repository.UserAddressRepository;
 import com.ecommerce.userservice.repository.UserProfileRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
@@ -23,9 +27,11 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class UserService {
 
+    private static final String USER_ROLES_UPDATED_ROLES = "user.roles-updated";
+
     private final UserProfileRepository userProfileRepository;
     private final UserAddressRepository userAddressRepository;
-
+    private final KafkaTemplate<String, UserRolesUpdatedEvent> kafkaTemplate;
 
     @Transactional(readOnly = true)
     public UserProfileResponse getProfile(UUID profileId) {
@@ -84,13 +90,37 @@ public class UserService {
         profile.removeAddress(address);
         userAddressRepository.delete(address);
 
-        log.info("Deleted address id={} for userId={}", addressId,  profileId);
+        log.info("Deleted address id={} for userId={}", addressId, profileId);
     }
 
     @Transactional
     public UserProfileResponse updateRoles(UUID profileId, UpdateRolesRequest request) {
         UserProfile profile = findProfileOrThrow(profileId);
+
         profile.setRoles(request.roles());
+
+        List<String> roleNames = request.roles().stream()
+                .map(Role::name)
+                .toList();
+
+        // Отправка события в Kafka для синхронизации с auth-service
+        UserRolesUpdatedEvent event = UserRolesUpdatedEvent.newBuilder()
+                .setEventId(UUID.randomUUID().toString())
+                .setUserId(profileId.toString())
+                .setRoles(roleNames)
+                .setUpdatedAt(Instant.now())
+                .build();
+
+        kafkaTemplate.send(USER_ROLES_UPDATED_ROLES, profileId.toString(), event)
+                .whenComplete((result, ex) -> {
+                    if (ex != null) {
+                        log.error("Failed to send UserRolesUpdatedEvent for userId {}: {}",
+                                profileId, ex.getMessage());
+                    } else {
+                        log.info("Successfully sent UserRolesUpdatedEvent for userId {} to {}",
+                                profile, USER_ROLES_UPDATED_ROLES);
+                    }
+                });
 
         log.info("Updated roles for userId={}", profileId);
         return mapToProfileResponse(profile);
@@ -105,7 +135,7 @@ public class UserService {
     private UserProfileResponse mapToProfileResponse(UserProfile profile) {
         List<AddressResponse> addressResponses = profile.getAddresses() != null
                 ? profile.getAddresses().stream()
-                    .map(this::mapToAddressResponse).toList()
+                .map(this::mapToAddressResponse).toList()
                 : List.of();
 
         return UserProfileResponse.builder()

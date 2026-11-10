@@ -1,6 +1,7 @@
 package com.ecommerce.userservice.kafka;
 
 import com.ecommerce.common.event.UserCreatedEvent;
+import com.ecommerce.common.security.Role;
 import com.ecommerce.userservice.domain.ProcessedEvent;
 import com.ecommerce.userservice.domain.UserProfile;
 import com.ecommerce.userservice.domain.UserProfileStatus;
@@ -12,8 +13,10 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Component
@@ -34,11 +37,24 @@ public class UserCreatedEventConsumer {
             return;
         }
 
+        Set<Role> roles = event.getRoles() != null
+                ? event.getRoles().stream()
+                .map(roleName -> {
+                    try {
+                        return Role.valueOf(roleName);
+                    } catch (IllegalArgumentException ex) {
+                        return null;
+                    }
+                })
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet())
+                : Set.of(Role.ROLE_USER);
+
         UserProfile userProfile = UserProfile.builder()
                 .id(UUID.fromString(event.getUserId()))
                 .email(event.getEmail())
                 .status(UserProfileStatus.ACTIVE)
-                .roles(new HashSet<>(event.getRoles()))
+                .roles(roles)
                 .build();
 
         userProfileRepository.save(userProfile);
