@@ -12,6 +12,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -24,8 +25,10 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -46,7 +49,7 @@ class InventoryServiceTest {
     void testReplenishStockReturnsInventoryResponse() {
         ReplenishStockRequest request = new ReplenishStockRequest("SKU-100", 50);
 
-        when(inventoryRepository.findByStockId("SKU-100")).thenReturn(Optional.empty());
+        when(inventoryRepository.findByStockIdWithLock("SKU-100")).thenReturn(Optional.empty());
         when(inventoryRepository.save(any(InventoryItem.class))).thenAnswer(invocation -> {
             InventoryItem item = invocation.getArgument(0);
             item.setId(UUID.randomUUID());
@@ -72,7 +75,7 @@ class InventoryServiceTest {
                 .reservedQuantity(10)
                 .build();
 
-        when(inventoryRepository.findByStockId("SKU-100")).thenReturn(Optional.of(existingItem));
+        when(inventoryRepository.findByStockIdWithLock("SKU-100")).thenReturn(Optional.of(existingItem));
         when(inventoryRepository.save(any(InventoryItem.class))).thenReturn(existingItem);
 
         InventoryResponse response = inventoryService.replenishStock(request);
@@ -203,5 +206,53 @@ class InventoryServiceTest {
 
         verify(stockReservationRepository).save(any(StockReservation.class));
         verify(inventoryRepository).save(any(InventoryItem.class));
+    }
+
+    @Test
+    @DisplayName("Резерверование (gRPC): возврат false при пустом списке товаров")
+    void testReserveStockReturnsFalseWhenItemsEmpty() {
+        boolean reserved = inventoryService.reserveStock("order-empty", List.of());
+
+        assertThat(reserved).isFalse();
+        verifyNoInteractions(inventoryRepository, stockReservationRepository);
+    }
+
+    @Test
+    @DisplayName("Резервирование (gRPC): сортировка блокировок по stockId и агрегация дублей")
+    void testReserveStockLocksInSortedOrderAndAggregateDuplicates() {
+        String orderId = "order-multi";
+
+        List<StockItem> items = List.of(
+                StockItem.newBuilder().setStockId("SKU-B").setQuantity(2).build(),
+                StockItem.newBuilder().setStockId("SKU-A").setQuantity(1).build(),
+                StockItem.newBuilder().setStockId("SKU-B").setQuantity(3).build()
+        );
+
+        InventoryItem itemA = InventoryItem.builder()
+                .id(UUID.randomUUID())
+                .stockId("SKU-A")
+                .quantity(10)
+                .reservedQuantity(0)
+                .build();
+
+        InventoryItem itemB = InventoryItem.builder()
+                .id(UUID.randomUUID())
+                .stockId("SKU-B")
+                .quantity(10)
+                .reservedQuantity(0)
+                .build();
+
+        when(inventoryRepository.findByStockIdWithLock("SKU-A")).thenReturn(Optional.of(itemA));
+        when(inventoryRepository.findByStockIdWithLock("SKU-B")).thenReturn(Optional.of(itemB));
+
+        boolean reserved = inventoryService.reserveStock(orderId, items);
+
+        assertThat(reserved).isTrue();
+        assertThat(itemA.getReservedQuantity()).isEqualTo(1);
+        assertThat(itemB.getReservedQuantity()).isEqualTo(5);
+
+        InOrder inOrder = inOrder(inventoryRepository);
+        inOrder.verify(inventoryRepository).findByStockIdWithLock("SKU-A");
+        inOrder.verify(inventoryRepository).findByStockIdWithLock("SKU-B");
     }
 }

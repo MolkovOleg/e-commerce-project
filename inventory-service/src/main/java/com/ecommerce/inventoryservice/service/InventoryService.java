@@ -13,8 +13,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -25,11 +30,12 @@ public class InventoryService {
     private final StockReservationRepository stockReservationRepository;
 
     /**
-     * Пополнение остатков товара на складе или создание нового (REST API)
+     * Пополнение остатков товара на складе или создание нового (REST API).
+     * Использует пессимистическую блокировку SELECT FOR UPDATE для предотвращения Lost Updates
      */
     @Transactional
     public InventoryResponse replenishStock(ReplenishStockRequest request) {
-        InventoryItem item = inventoryRepository.findByStockId(request.stockId())
+        InventoryItem item = inventoryRepository.findByStockIdWithLock(request.stockId())
                 .map(existingItem -> {
                     existingItem.setQuantity(existingItem.getQuantity() + request.quantity());
                     return existingItem;
@@ -58,36 +64,57 @@ public class InventoryService {
 
     /**
      * Атомарное резервирование товаров под заказ (gRPC ReserveStock)
-     * Использует пессимистичную блокировку для защиты от Race Condition
+     * 1. Сортируем stockId через TreeMap для полной защиты от DeadLock
+     * 2. Агрегирует количества для исключений коллизии повторных позиций
+     * 3. В едином проходе блокирует строки и проверяет доступность остатка
      */
     @Transactional
     public boolean reserveStock(String orderId, List<StockItem> items) {
         log.info("Trying to reserve items with orderId={}, itemsCount={}", orderId, items.size());
 
-        for (StockItem item : items) {
-            InventoryItem ii = inventoryRepository.findByStockIdWithLock(item.getStockId())
-                    .orElse(null);
-            if (ii == null || !ii.isAvailable(item.getQuantity())) {
-                log.warn("No such item with stockId={} or not enough items for reservation, only quantity={}",
-                        item.getStockId(), ii != null ? ii.getQuantity() : 0);
-                return false;
-            }
+        if (items == null || items.isEmpty()) {
+            log.warn("Cannot reserve stock for orderId={}: items list is empty", orderId);
+            return false;
         }
 
+        Map<String, Integer> requiredQuantities = items.stream()
+                .collect(Collectors.groupingBy(
+                        StockItem::getStockId,
+                        TreeMap::new,
+                        Collectors.summingInt(StockItem::getQuantity)
+                ));
+
+        Map<String, InventoryItem> lockedItems = new HashMap<>();
+
+        // 1. Блокировка и валидация остатков
+        for (Map.Entry<String, Integer> entry : requiredQuantities.entrySet()) {
+            String stockId = entry.getKey();
+            int requiredQty = entry.getValue();
+
+            InventoryItem item = inventoryRepository.findByStockIdWithLock(stockId).orElse(null);
+            if (item == null || !item.isAvailable(requiredQty)) {
+                log.warn("Cannot reserve stockId={}: required={}, available={}",
+                        stockId, requiredQty, item != null ? item.getAvailableQuantity() : 0);
+                return false;
+            }
+            lockedItems.put(stockId, item);
+        }
+
+        // 2. Применение резерва
+        for (Map.Entry<String, Integer> entry : requiredQuantities.entrySet()) {
+            InventoryItem item = lockedItems.get(entry.getKey());
+            item.reserve(entry.getValue());
+            inventoryRepository.save(item);
+        }
+
+        // 3. Сохранение записей бронирования
         for (StockItem item : items) {
-            InventoryItem ii = inventoryRepository.findByStockIdWithLock(item.getStockId())
-                    .orElseThrow();
-
-            ii.reserve(item.getQuantity());
-            inventoryRepository.save(ii);
-
             StockReservation reservation = StockReservation.builder()
                     .orderId(orderId)
                     .stockId(item.getStockId())
                     .quantity(item.getQuantity())
                     .status(ReservationStatus.RESERVED)
                     .build();
-
             stockReservationRepository.save(reservation);
         }
 
@@ -102,8 +129,12 @@ public class InventoryService {
     public void releaseStock(String orderId) {
         log.info("Release items if some problems with orderId={}", orderId);
 
-        List<StockReservation> reservations = stockReservationRepository.findAllByOrderIdAndStatus(
-                orderId, ReservationStatus.RESERVED);
+        // Поиск с сортировкой по stockId для согласования порядка и взятия блокировок
+        List<StockReservation> reservations = stockReservationRepository
+                .findAllByOrderIdAndStatus(orderId, ReservationStatus.RESERVED)
+                .stream()
+                .sorted(Comparator.comparing(StockReservation::getStockId))
+                .toList();
 
         for (StockReservation reservation : reservations) {
             inventoryRepository.findByStockIdWithLock(reservation.getStockId())

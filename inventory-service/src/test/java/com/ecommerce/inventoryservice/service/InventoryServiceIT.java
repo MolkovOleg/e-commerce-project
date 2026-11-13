@@ -135,6 +135,92 @@ class InventoryServiceIT {
         List<StockReservation> releasedReservation = stockReservationRepository
                 .findAllByOrderIdAndStatus(orderId, ReservationStatus.RELEASED);
         assertThat(releasedReservation).hasSize(1);
+    }
 
+    @Test
+    @DisplayName("Concurrency: 10 параллельных поколений по 5 шт. дают ровно 50 шт. без Lost Updates")
+    void testConcurrentReplenishStockShouldPreventLostUpdatesWithPessimisticLock() throws InterruptedException {
+        String stockId = "SKU-CONCURRENT";
+        inventoryService.replenishStock(new ReplenishStockRequest(stockId, 10));
+
+        int threadCount = 10;
+        int replenishQuantity = 5;
+
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch readyLatch = new CountDownLatch(threadCount);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(threadCount);
+        AtomicInteger errorCount = new AtomicInteger();
+
+        for (int i = 0; i < threadCount; i++) {
+            executor.submit(() -> {
+                readyLatch.countDown();
+                try {
+                    startLatch.await();
+                    inventoryService.replenishStock(new ReplenishStockRequest(stockId, replenishQuantity));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } catch (Exception ex) {
+                    errorCount.incrementAndGet();
+                } finally {
+                    doneLatch.countDown();
+                }
+            });
+        }
+
+        assertThat(readyLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        startLatch.countDown();
+        assertThat(doneLatch.await(15, TimeUnit.SECONDS)).isTrue();
+        executor.shutdown();
+
+        assertThat(errorCount.get()).isZero();
+
+        InventoryResponse finalStock = inventoryService.getStock(stockId);
+        assertThat(finalStock.quantity()).isEqualTo(60);
+        assertThat(finalStock.availableQuantity()).isEqualTo(60);
+        assertThat(finalStock.reservedQuantity()).isZero();
+    }
+
+    @Test
+    @DisplayName("Concurrency: встречное резервирование [A, B] и [B, A] проходит без Deadlock благодаря сортировке")
+    void concurrentReserveInOppositeOrderShouldNotDeadlock() throws InterruptedException {
+        inventoryService.replenishStock(new ReplenishStockRequest("SKU-A", 100));
+        inventoryService.replenishStock(new ReplenishStockRequest("SKU-B", 100));
+        int threadCount = 10;
+
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch readyLatch = new CountDownLatch(threadCount);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(threadCount);
+        AtomicInteger successCount = new AtomicInteger(0);
+
+        for (int i = 0; i < threadCount; i++) {
+            final boolean reverseOrder = (i % 2 == 1);
+            executor.submit(() -> {
+                readyLatch.countDown();
+                try {
+                    startLatch.await();
+                    StockItem itemA = StockItem.newBuilder().setStockId("SKU-A").setQuantity(2).build();
+                    StockItem itemB = StockItem.newBuilder().setStockId("SKU-B").setQuantity(3).build();
+                    List<StockItem> items = reverseOrder ? List.of(itemB, itemA) : List.of(itemA, itemB);
+                    if (inventoryService.reserveStock(UUID.randomUUID().toString(), items)) {
+                        successCount.incrementAndGet();
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    doneLatch.countDown();
+                }
+            });
+        }
+
+        assertThat(readyLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        startLatch.countDown();
+        assertThat(doneLatch.await(15, TimeUnit.SECONDS)).isTrue();
+        executor.shutdown();
+
+        assertThat(successCount.get()).isEqualTo(10);
+        assertThat(inventoryService.getStock("SKU-A").reservedQuantity()).isEqualTo(20);
+        assertThat(inventoryService.getStock("SKU-B").reservedQuantity()).isEqualTo(30);
     }
 }
