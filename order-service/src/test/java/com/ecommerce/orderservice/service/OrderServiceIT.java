@@ -174,6 +174,7 @@ class OrderServiceIT {
         // Очистка Outbox после создания, чтобы изолировано проверить событие отмены
         outboxMessageRepository.deleteAll();
 
+        when(inventoryGrpcClient.releaseStock(createResponse.id().toString())).thenReturn(true);
         OrderResponse cancelResponse = orderService.cancelOrder(createResponse.id(), userId, "Test reason");
 
         // 1. Проверяем компенсацию склада
@@ -231,5 +232,41 @@ class OrderServiceIT {
                         pendingMessages.getFirst().getId()).orElseThrow();
         assertThat(processedMessage.getStatus()).isEqualTo(OutboxStatus.SENT);
         assertThat(processedMessage.getProcessedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("SAGA отмена при недоступном складе: сохранение release-stock в Outbox и последующее выполнение через OutboxScheduler")
+    void testCancelOrderWhenInventoryDownShouldScheduleAndProcessReleaseOutbox() {
+        UUID userId = UUID.randomUUID();
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new OrderItemRequest("SKU-SAGA-ORDER", 1, null)
+        ));
+
+        when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenReturn(true);
+        OrderResponse createResponse = orderService.createOrder(userId, request);
+
+        outboxMessageRepository.deleteAll();
+
+        // 1. Склад лежит во время отмены заказа -> releaseStock возвращает false
+        when(inventoryGrpcClient.releaseStock(createResponse.id().toString())).thenReturn(false);
+        OrderResponse cancelResponse = orderService.cancelOrder(createResponse.id(), userId, "Inventory down");
+        assertThat(cancelResponse.status()).isEqualTo(OrderStatus.CANCELLED);
+
+        List<OutboxMessage> pending = outboxMessageRepository.findAll();
+        assertThat(pending).extracting(OutboxMessage::getTopic)
+                .containsExactlyInAnyOrder(
+                        OrderService.RELEASE_STOCK_TOPIC,
+                        OrderService.ORDER_STATUS_CHANGED_TOPIC
+                );
+
+        // 2. Склад поднялся -> OutboxScheduler выполняет отложенное снятие брони и шлет событие в Kafka
+        when(inventoryGrpcClient.releaseStock(createResponse.id().toString())).thenReturn(true);
+        when(kafkaTemplate.send(anyString(), anyString(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        outboxScheduler.processOutboxMessages();
+
+        List<OutboxMessage> processed = outboxMessageRepository.findAll();
+        assertThat(processed).allSatisfy(msg -> assertThat(msg.getStatus()).isEqualTo(OutboxStatus.SENT));
     }
 }

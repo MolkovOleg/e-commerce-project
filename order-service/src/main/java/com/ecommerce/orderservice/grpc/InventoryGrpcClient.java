@@ -1,5 +1,6 @@
 package com.ecommerce.orderservice.grpc;
 
+import com.ecommerce.common.exception.ServiceUnavailableException;
 import com.ecommerce.common.grpc.inventory.CheckStockRequest;
 import com.ecommerce.common.grpc.inventory.CheckStockResponse;
 import com.ecommerce.common.grpc.inventory.InventoryServiceGrpc;
@@ -48,8 +49,10 @@ public class InventoryGrpcClient {
     }
 
     /**
-     * Атомарное резервирование позиции товара на складе
-     * Возращает true, если все товары забронированы и false при нехватке или ошибке
+     * Атомарное резервирование позиции товара на складе.
+     * Возвращает false только при бизнес-отказе (нехватке остатка);
+     * при сетевых сбоях и таймаутах пробрасывает ServiceUnavailableException (503 Service Unavailable),
+     * чтобы не маскировать падение inventory-service под отсутствие товара.
      */
     public boolean reserveStock(String orderId, List<OrderItem> items) {
         log.info("gRPC Client: Reserve orderId={}, itemsCount={}", orderId, items.size());
@@ -79,11 +82,16 @@ public class InventoryGrpcClient {
             return response.getSuccess();
         } catch (StatusRuntimeException ex) {
             log.error("gRPC Client: ReserveStock error for orderId={}, status={}", orderId, ex.getStatus());
-            return false;
+            throw new ServiceUnavailableException("Inventory service is unavailable: " + ex.getStatus().getCode(), ex);
         }
     }
 
-    public void releaseStock(String orderId) {
+    /**
+     * SAGA-компенсация: снятие резерва по заказу.
+     * Возвращает true при успешном освобождении и false при ошибке или недоступности склада,
+     * чтобы вызывающий сервис мог гарантированно отложить компенсацию в Transactional Outbox.
+     */
+    public boolean releaseStock(String orderId) {
         log.info("gRPC Client: Releasing stock for orderId={}", orderId);
 
         ReleaseStockRequest request = ReleaseStockRequest.newBuilder()
@@ -97,13 +105,16 @@ public class InventoryGrpcClient {
 
             if (response.getSuccess()) {
                 log.info("gRPC Client: Stock released successfully for orderId={}", orderId);
+                return true;
             } else {
                 log.error("gRPC Client: Failed to release stock for orderId={}, message={}",
                         orderId, response.getMessage());
+                return false;
             }
         } catch (StatusRuntimeException ex) {
             log.error("gRPC Client: Critical error during SAGA ReleaseStock for orderId={}, status={}",
                     orderId, ex.getStatus(), ex);
+            return false;
         }
     }
 }

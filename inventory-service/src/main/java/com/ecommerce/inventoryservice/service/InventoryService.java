@@ -8,6 +8,7 @@ import com.ecommerce.inventoryservice.dto.InventoryResponse;
 import com.ecommerce.inventoryservice.dto.ReplenishStockRequest;
 import com.ecommerce.inventoryservice.repository.InventoryRepository;
 import com.ecommerce.inventoryservice.repository.StockReservationRepository;
+import io.grpc.Context;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -77,6 +78,19 @@ public class InventoryService {
             return false;
         }
 
+        // Защита от гонки во времени (Out-of-Order): если компенсация releaseStock пришла раньше запоздалого запроса
+        // на бронь (например, после таймаута клиента), наличие tombstone-маркера RELEASED запрещает резервирование
+        if (stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.RELEASED)) {
+            log.warn("Cannot reserve stock for orderId={}: reservation already marked as RELEASED (tombstone)", orderId);
+            return false;
+        }
+
+        // Идемпотентность при повторных сетевых ретраях для уже зарезервированного заказа
+        if (stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.RESERVED)) {
+            log.warn("Stock already reserved for orderId={}, returning idempotent true", orderId);
+            return true;
+        }
+
         Map<String, Integer> requiredQuantities = items.stream()
                 .collect(Collectors.groupingBy(
                         StockItem::getStockId,
@@ -98,6 +112,12 @@ public class InventoryService {
                 return false;
             }
             lockedItems.put(stockId, item);
+        }
+
+        // Защита от зависших броней: если клиент (order-service) уже отвалился по 3с дедлайну или разорвал соединение,
+        // принудительно прерываем выполнение для отката транзакции на стороне склада
+        if (Context.current().isCancelled()) {
+            throw new IllegalStateException("gRPC call was cancelled or timed out for orderId=" + orderId);
         }
 
         // 2. Применение резерва
@@ -135,6 +155,22 @@ public class InventoryService {
                 .stream()
                 .sorted(Comparator.comparing(StockReservation::getStockId))
                 .toList();
+
+        // Если активных броней нет (например, отмена прибежала раньше запоздалого reserveStock из-за таймаута),
+        // оставляем tombstone-маркер RELEASED. Используем quantity=1 из-за ограничения БД (CHECK quantity > 0)
+        if (reservations.isEmpty()) {
+            if (!stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.RELEASED)) {
+                StockReservation tombstone = StockReservation.builder()
+                        .orderId(orderId)
+                        .stockId("__TOMBSTONE__")
+                        .quantity(1)
+                        .status(ReservationStatus.RELEASED)
+                        .build();
+                stockReservationRepository.save(tombstone);
+                log.info("Saved RELEASED tombstone for orderId={}", orderId);
+            }
+            return;
+        }
 
         for (StockReservation reservation : reservations) {
             inventoryRepository.findByStockIdWithLock(reservation.getStockId())

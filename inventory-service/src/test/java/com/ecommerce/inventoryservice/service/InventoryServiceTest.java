@@ -255,4 +255,32 @@ class InventoryServiceTest {
         inOrder.verify(inventoryRepository).findByStockIdWithLock("SKU-A");
         inOrder.verify(inventoryRepository).findByStockIdWithLock("SKU-B");
     }
+
+    @Test
+    @DisplayName("SAGA Tombstone: releaseStock на пустой броне ставит RELEASED маркер и блокирует запаздалый reserveStock")
+    void testReleaseStockCreatesTombstoneAndBlocksLateReserveStock() {
+        String orderId = "order-timeout-race";
+        StockItem item = StockItem.newBuilder()
+                .setStockId("SKU-100")
+                .setQuantity(2)
+                .build();
+
+        when(stockReservationRepository.findAllByOrderIdAndStatus(orderId, ReservationStatus.RESERVED))
+                .thenReturn(List.of());
+        when(stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.RELEASED))
+                .thenReturn(false) // при releasedStock маркера еще нет
+                .thenReturn(true); // при запоздалом reserveStock маркер уже есть
+
+        inventoryService.releaseStock(orderId);
+
+        ArgumentCaptor<StockReservation> tombstoneCaptor = ArgumentCaptor.forClass(StockReservation.class);
+        verify(stockReservationRepository).save(tombstoneCaptor.capture());
+        assertThat(tombstoneCaptor.getValue().getOrderId()).isEqualTo(orderId);
+        assertThat(tombstoneCaptor.getValue().getStockId()).isEqualTo("__TOMBSTONE__");
+        assertThat(tombstoneCaptor.getValue().getStatus()).isEqualTo(ReservationStatus.RELEASED);
+
+        boolean reserved = inventoryService.reserveStock(orderId, List.of(item));
+        assertThat(reserved).isFalse();
+        verify(inventoryRepository, never()).findByStockIdWithLock(any());
+    }
 }

@@ -1,5 +1,6 @@
 package com.ecommerce.orderservice.service;
 
+import com.ecommerce.common.exception.ServiceUnavailableException;
 import com.ecommerce.orderservice.client.ProductClient;
 import com.ecommerce.orderservice.client.ProductDetailsResponse;
 import com.ecommerce.orderservice.domain.Order;
@@ -15,6 +16,8 @@ import com.ecommerce.orderservice.repository.OrderRepository;
 import com.ecommerce.orderservice.repository.OutboxMessageRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,7 +42,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -50,6 +55,9 @@ class OrderServiceTest {
 
     @Mock
     private OutboxMessageRepository outboxMessageRepository;
+
+    @Mock
+    private OutboxCompensationService outboxCompensationService;
 
     @Mock
     private InventoryGrpcClient inventoryGrpcClient;
@@ -64,6 +72,7 @@ class OrderServiceTest {
         ObjectMapper objectMapper = new ObjectMapper();
         objectMapper.registerModule(new JavaTimeModule());
         orderService = new OrderService(
+                outboxCompensationService,
                 orderRepository,
                 outboxMessageRepository,
                 inventoryGrpcClient,
@@ -73,7 +82,7 @@ class OrderServiceTest {
     }
 
     @Test
-    @DisplayName("Успешное создание заказа: резервирование товара по gRPC и реализация Transctional Outbox Pattern")
+    @DisplayName("Успешное создание заказа: резервирование товара по gRPC и реализация Transactional Outbox Pattern")
     void createOrderShouldReserveStockAndSaveOrderAndOutboxWhenStockAvailable() {
         UUID userId = UUID.randomUUID();
         CreateOrderRequest request = new CreateOrderRequest(
@@ -89,7 +98,7 @@ class OrderServiceTest {
                         "PUBLISHED")
         );
         when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenReturn(true);
-        when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
         OrderResponse response = orderService.createOrder(userId, request);
 
@@ -163,6 +172,7 @@ class OrderServiceTest {
 
         when(orderRepository.findByIdAndUserId(orderId, userId)).thenReturn(Optional.of(existingOrder));
         when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+        when(inventoryGrpcClient.releaseStock(orderId.toString())).thenReturn(true);
 
         OrderResponse response = orderService.cancelOrder(orderId, userId, null);
 
@@ -268,5 +278,109 @@ class OrderServiceTest {
         assertThat(result.getContent()).hasSize(2);
         assertThat(result.getContent().get(0).status()).isEqualTo(OrderStatus.RESERVED);
         assertThat(result.getContent().get(1).status()).isEqualTo(OrderStatus.CANCELLED);
+    }
+
+    @Test
+    @DisplayName("Создание закзаза: переполнение NUMERIC(12,2) суммой нескольких товаров -> IllegalArgumentException до вызова gRPC")
+    void testCreateOrderShouldThrowWhenTotalAmountExceedNumericLimit() {
+        UUID userId = UUID.randomUUID();
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new OrderItemRequest("SKU-1", 1, null),
+                new OrderItemRequest("SKU-2", 1, null)
+        ));
+
+        when(productClient.getPublishedProduct("SKU-1")).thenReturn(
+                new ProductDetailsResponse("SKU-1", "Expensive 1",
+                        new BigDecimal("6000000000.00"), "PUBLISHED")
+        );
+        when(productClient.getPublishedProduct("SKU-2")).thenReturn(
+                new ProductDetailsResponse("SKU-2", "Expensive 2",
+                        new BigDecimal("6000000000.00"), "PUBLISHED")
+        );
+
+        assertThatThrownBy(() -> orderService.createOrder(userId, request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("maximum allowed limit");
+
+        verifyNoInteractions(inventoryGrpcClient);
+    }
+
+    @Test
+    @DisplayName("Создание заказа: DEADLINE_EXCEEDS от склада -> ServiceUnavailableException и компенсация в Outbox")
+    void testCreateOrderShouldScheduleReleaseCompensationOnDeadlineExceeds() {
+        UUID userId = UUID.randomUUID();
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new OrderItemRequest("SKU-100", 1, null)
+        ));
+
+        when(productClient.getPublishedProduct("SKU-100")).thenReturn(
+                new ProductDetailsResponse("SKU-100", "Product 100",
+                        new BigDecimal("100.00"), "PUBLISHED"));
+
+        when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenThrow(
+                new ServiceUnavailableException("Timeout",
+                        new StatusRuntimeException(Status.DEADLINE_EXCEEDED)));
+
+        assertThatThrownBy(() -> orderService.createOrder(userId, request))
+                .isInstanceOf(ServiceUnavailableException.class);
+
+        verify(outboxCompensationService).scheduleReleaseStock(anyString());
+    }
+
+    @Test
+    @DisplayName("Создание заказа: UNAVAILABLE от склада -> ServiceUnavailableException без создания компенсации")
+    void testCreateOrderShouldThrowServiceUnavailableExceptionWithoutCompensation() {
+        UUID userId = UUID.randomUUID();
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new OrderItemRequest("SKU-100", 1, null)
+        ));
+
+        when(productClient.getPublishedProduct("SKU-100")).thenReturn(
+                new ProductDetailsResponse("SKU-100", "Product 100",
+                        new BigDecimal("100.00"), "PUBLISHED")
+        );
+
+        when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenThrow(
+                new ServiceUnavailableException("Down",
+                        new StatusRuntimeException(Status.UNAVAILABLE)));
+
+        assertThatThrownBy(() -> orderService.createOrder(userId, request))
+                .isInstanceOf(ServiceUnavailableException.class);
+
+        verifyNoInteractions(outboxCompensationService);
+    }
+
+    @Test
+    @DisplayName("Отмена заказа: при недоступности склада задача release-stock сохраняется в Outbox")
+    void testCancelOrderShouldSaveReleaseStockOutboxWhenInventoryUnavailable() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+
+        Order existingOrder = Order.builder()
+                .id(orderId)
+                .userId(userId)
+                .status(OrderStatus.RESERVED)
+                .totalAmount(new BigDecimal("200.00"))
+                .build();
+
+        when(orderRepository.findByIdAndUserId(orderId, userId)).thenReturn(Optional.of(existingOrder));
+        when(inventoryGrpcClient.releaseStock(orderId.toString())).thenReturn(false);
+        when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+        OrderResponse response = orderService.cancelOrder(orderId, userId, "Inventory down");
+
+        assertThat(response.status()).isEqualTo(OrderStatus.CANCELLED);
+
+        ArgumentCaptor<OutboxMessage> outboxCaptor = ArgumentCaptor.forClass(OutboxMessage.class);
+        verify(outboxMessageRepository, times(2)).save(outboxCaptor.capture());
+
+        List<String> topics = outboxCaptor.getAllValues().stream()
+                .map(OutboxMessage::getTopic)
+                .toList();
+
+        assertThat(topics).containsExactlyInAnyOrder(
+                OrderService.RELEASE_STOCK_TOPIC,
+                OrderService.ORDER_STATUS_CHANGED_TOPIC
+        );
     }
 }

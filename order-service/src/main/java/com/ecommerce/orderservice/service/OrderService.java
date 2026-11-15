@@ -1,5 +1,6 @@
 package com.ecommerce.orderservice.service;
 
+import com.ecommerce.common.exception.ServiceUnavailableException;
 import com.ecommerce.orderservice.client.ProductClient;
 import com.ecommerce.orderservice.client.ProductDetailsResponse;
 import com.ecommerce.orderservice.domain.Order;
@@ -17,18 +18,24 @@ import com.ecommerce.orderservice.repository.OrderRepository;
 import com.ecommerce.orderservice.repository.OutboxMessageRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Service
@@ -37,8 +44,11 @@ public class OrderService {
 
     public static final String ORDER_CREATED_TOPIC = "order.created";
     public static final String ORDER_STATUS_CHANGED_TOPIC = "order.status-changed";
+    public static final String RELEASE_STOCK_TOPIC = "inventory.release-stock";
     public static final String AGGREGATE_TYPE_ORDER = "ORDER";
+    public static final BigDecimal MAX_ORDER_AMOUNT = new BigDecimal("9999999999.99");
 
+    private final OutboxCompensationService outboxCompensationService;
     private final OrderRepository orderRepository;
     private final OutboxMessageRepository outboxMessageRepository;
     private final InventoryGrpcClient inventoryGrpcClient;
@@ -68,6 +78,11 @@ public class OrderService {
             ProductDetailsResponse product = productClient.getPublishedProduct(itemReq.stockId());
             BigDecimal itemPrice = product.price();
 
+            // Fail-fast проверка цены позиции до обращения к складу: защита колонки order_items.price NUMERIC(12, 2)
+            if (itemPrice.compareTo(MAX_ORDER_AMOUNT) > 0) {
+                throw new IllegalArgumentException("Item price exceeds maximum allowed limit");
+            }
+
             OrderItem item = OrderItem.builder()
                     .stockId(itemReq.stockId())
                     .quantity(itemReq.quantity())
@@ -78,12 +93,28 @@ public class OrderService {
 
             BigDecimal itemTotal = itemPrice.multiply(BigDecimal.valueOf(itemReq.quantity()));
             totalAmount = totalAmount.add(itemTotal);
+
+            // Fail-fast защита от переполнения колонки orders.total_amount NUMERIC(12, 2) до вызова gRPC
+            if (itemTotal.compareTo(MAX_ORDER_AMOUNT) > 0 || totalAmount.compareTo(MAX_ORDER_AMOUNT) > 0) {
+                throw new IllegalArgumentException("Order total amount exceeds maximum allowed limit");
+            }
         }
 
         order.setTotalAmount(totalAmount);
 
         // 2. SAGA действие: Синхронный вызов inventory-service по gRPC
-        boolean stockReserved = inventoryGrpcClient.reserveStock(orderId.toString(), order.getItems());
+        boolean stockReserved;
+        try {
+            stockReserved = inventoryGrpcClient.reserveStock(orderId.toString(), order.getItems());
+        } catch (ServiceUnavailableException ex) {
+            // При DEADLINE_EXCEEDED сервер склада мог успеть зафиксировать бронь перед обрывом,
+            // поэтому фиксируем отложенную компенсацию в отдельной транзакции REQUIRES_NEW (текущая откатится)
+            if (isDeadlineExceeded(ex)) {
+                log.warn("gRPC DEADLINE_EXCEEDED for orderId={}. Scheduling RELEASE_STOCK compensation", orderId);
+                outboxCompensationService.scheduleReleaseStock(orderId.toString());
+            }
+            throw ex;
+        }
 
         if (!stockReserved) {
             log.warn("SAGA: Inventory reservation failed for orderId={}. Cancelling order...", orderId);
@@ -95,18 +126,38 @@ public class OrderService {
             return mapToOrderResponse(savedCancelledOrder);
         }
 
-        // SAGA действие: Синхроный вызов releasedStock по gRPC при ошибке сохранения заказа в базу данных
+        // Страховка на случай отката транзакции уже на этапе финального COMMIT за пределами блока try/catch.
+        // AtomicBoolean гарантирует однократный вызов компенсации (либо в catch, либо в afterCompletion)
+        AtomicBoolean compensationTriggered = new AtomicBoolean(false);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK && compensationTriggered.compareAndSet(false, true)) {
+                        log.warn("Transaction rolled back for orderId={}, triggering SAGA compensation", orderId);
+                        compensateStockRelease(orderId.toString());
+                    }
+                    TransactionSynchronization.super.afterCompletion(status);
+                }
+            });
+        }
+
+        // Принудительный flush() отправляет SQL в БД внутри try/catch, чтобы ошибки ограничений БД
+        // (например, CHECK или FK) были перехвачены и вызвали SAGA-компенсацию на складе
         try {
             order.setStatus(OrderStatus.RESERVED);
-            Order reservedOrder = orderRepository.save(order);
+            Order reservedOrder = orderRepository.saveAndFlush(order);
             log.info("Order successfully created and reserved with orderId={}", reservedOrder.getId());
 
             savedOrderCreatedOutboxMessage(reservedOrder);
+            outboxMessageRepository.flush();
 
             return mapToOrderResponse(reservedOrder);
         } catch (Exception ex) {
             log.error("Failed to save order with orderId={} in DB after stock reservation. Use SAGA compensation", orderId, ex);
-            inventoryGrpcClient.releaseStock(orderId.toString());
+            if (compensationTriggered.compareAndSet(false, true)) {
+                compensateStockRelease(orderId.toString());
+            }
             throw ex;
         }
     }
@@ -128,9 +179,19 @@ public class OrderService {
 
         OrderStatus oldStatus = order.getStatus();
 
-        // 1. Если заказ держал бронь на складе - выполняем компенсирующее действие
+        // 1. Если заказ держал бронь на складе — пробуем снять её синхронно;
+        // если склад недоступен, сохраняем задачу RELEASE_STOCK в Outbox в той же транзакции отмены
         if (oldStatus == OrderStatus.RESERVED || oldStatus == OrderStatus.PAID) {
-            inventoryGrpcClient.releaseStock(orderId.toString());
+            boolean released = inventoryGrpcClient.releaseStock(orderId.toString());
+            if (!released) {
+                log.warn("Failed to release stock synchronously for orderId={}. Saving RELEASE_STOCK task to Outbox",
+                        orderId);
+                savedOutboxMessage(
+                        RELEASE_STOCK_TOPIC,
+                        orderId.toString(),
+                        Map.of("orderId", orderId.toString())
+                );
+            }
         }
 
         // 2. Обновляем статус заказа
@@ -240,5 +301,31 @@ public class OrderService {
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())
                 .build();
+    }
+
+    /**
+     * Проверяет цепочку причин исключения на gRPC DEADLINE_EXCEEDED (превышение 3с таймаута).
+     */
+    private boolean isDeadlineExceeded(Throwable ex) {
+        Throwable current = ex;
+        while (current != null) {
+            if (current instanceof StatusRuntimeException statusEx
+                    && statusEx.getStatus().getCode() == Status.Code.DEADLINE_EXCEEDED) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    /**
+     * Пытается синхронно снять бронь на складе; если склад недоступен,
+     * ставит задачу RELEASE_STOCK в Outbox через независимую транзакцию REQUIRES_NEW.
+     */
+    private void compensateStockRelease(String orderId) {
+        boolean released = inventoryGrpcClient.releaseStock(orderId);
+        if (!released) {
+            outboxCompensationService.scheduleReleaseStock(orderId);
+        }
     }
 }

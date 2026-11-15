@@ -7,6 +7,7 @@ import com.ecommerce.orderservice.domain.OutboxMessage;
 import com.ecommerce.orderservice.domain.OutboxStatus;
 import com.ecommerce.orderservice.dto.outbox.OrderCreatedPayload;
 import com.ecommerce.orderservice.dto.outbox.OrderStatusChangedPayload;
+import com.ecommerce.orderservice.grpc.InventoryGrpcClient;
 import com.ecommerce.orderservice.repository.OutboxMessageRepository;
 import com.ecommerce.orderservice.service.OrderService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,6 +35,7 @@ public class OutboxScheduler {
     private final OutboxMessageRepository outboxMessageRepository;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final ObjectMapper objectMapper;
+    private final InventoryGrpcClient inventoryGrpcClient;
 
     @Scheduled(fixedDelayString = "${outbox.scheduler.fixed-delay:2000}")
     @Transactional
@@ -50,11 +52,22 @@ public class OutboxScheduler {
 
         for (OutboxMessage message : pendingMessages) {
             try {
-                SpecificRecord avroRecord = buildAvroRecord(message);
+                if (OrderService.RELEASE_STOCK_TOPIC.equals(message.getTopic())) {
+                    // Внутренняя SAGA-компенсация: выполняем отложенное снятие брони через gRPC вместо Kafka;
+                    // при false бросаем исключение, чтобы Outbox оставил задачу в PENDING для повторной попытки
+                    boolean released = inventoryGrpcClient.releaseStock(message.getAggregateId());
+                    if (!released) {
+                        throw new IllegalStateException(
+                                "Inventory service failed to release stock for orderId=" +
+                                        message.getAggregateId());
+                    }
+                } else {
+                    SpecificRecord avroRecord = buildAvroRecord(message);
 
-                // Синхронно ждем подтверждение от брокера Kafka перед сменой статуса на SENT
-                kafkaTemplate.send(message.getTopic(), message.getAggregateId(), avroRecord)
-                        .get(5, TimeUnit.SECONDS);
+                    // Синхронно ждем подтверждение от брокера Kafka перед сменой статуса на SENT
+                    kafkaTemplate.send(message.getTopic(), message.getAggregateId(), avroRecord)
+                            .get(5, TimeUnit.SECONDS);
+                }
 
                 message.setStatus(OutboxStatus.SENT);
                 message.setProcessedAt(Instant.now());

@@ -9,5 +9,8 @@ import java.util.UUID;
 
 public interface StockReservationRepository extends JpaRepository<StockReservation, UUID> {
     List<StockReservation> findAllByOrderId(String orderId);
+
     List<StockReservation> findAllByOrderIdAndStatus(String orderId, ReservationStatus status);
+
+    boolean existsByOrderIdAndStatus(String orderId, ReservationStatus status);
 }
