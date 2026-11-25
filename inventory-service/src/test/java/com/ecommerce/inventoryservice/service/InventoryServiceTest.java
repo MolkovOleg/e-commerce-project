@@ -139,9 +139,14 @@ class InventoryServiceTest {
         assertThat(inventoryItem.getReservedQuantity()).isEqualTo(8); // 3 + 5
 
         ArgumentCaptor<StockReservation> captor = ArgumentCaptor.forClass(StockReservation.class);
-        verify(stockReservationRepository).save(captor.capture());
-        StockReservation reservation = captor.getValue();
 
+        InOrder inOrder = inOrder(stockReservationRepository, inventoryRepository);
+        inOrder.verify(stockReservationRepository).lockByOrderId(orderId);
+        inOrder.verify(inventoryRepository).findByStockIdWithLock("SKU-100");
+        inOrder.verify(inventoryRepository).save(any(InventoryItem.class));
+        inOrder.verify(stockReservationRepository).save(captor.capture());
+
+        StockReservation reservation = captor.getValue();
         assertThat(reservation.getOrderId()).isEqualTo(orderId);
         assertThat(reservation.getStockId()).isEqualTo("SKU-100");
         assertThat(reservation.getQuantity()).isEqualTo(5);
@@ -204,8 +209,12 @@ class InventoryServiceTest {
         assertThat(item.getReservedQuantity()).isEqualTo(2);
         assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.RELEASED);
 
-        verify(stockReservationRepository).save(any(StockReservation.class));
-        verify(inventoryRepository).save(any(InventoryItem.class));
+        InOrder inOrder = inOrder(stockReservationRepository, inventoryRepository);
+        inOrder.verify(stockReservationRepository).lockByOrderId(orderId);
+        inOrder.verify(stockReservationRepository).findAllByOrderIdAndStatus(orderId, ReservationStatus.RESERVED);
+        inOrder.verify(inventoryRepository).findByStockIdWithLock("SKU-100");
+        inOrder.verify(inventoryRepository).save(any(InventoryItem.class));
+        inOrder.verify(stockReservationRepository).save(any(StockReservation.class));
     }
 
     @Test

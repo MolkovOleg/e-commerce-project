@@ -1,6 +1,7 @@
 package com.ecommerce.userservice.service;
 
 import com.ecommerce.common.event.UserRolesUpdatedEvent;
+import com.ecommerce.common.exception.ServiceUnavailableException;
 import com.ecommerce.common.security.Role;
 import com.ecommerce.userservice.domain.UserAddress;
 import com.ecommerce.userservice.domain.UserProfile;
@@ -222,6 +223,28 @@ class UserServiceTest {
         UserProfileResponse response = userService.updateRoles(userId, request);
 
         assertThat(response.roles()).containsExactlyInAnyOrder(Role.ROLE_USER, Role.ROLE_ADMIN);
+    }
+
+    @Test
+    @DisplayName("Обновление ролей: сбой Kafka выбрасывает ServiceUnavailableException (503) для отката транзакции")
+    void testUpdateRolesShouldThrowServiceUnavailableWhenKafkaFails() {
+        UUID userId = UUID.randomUUID();
+
+        UserProfile profile = UserProfile.builder()
+                .id(userId)
+                .roles(Set.of(Role.ROLE_USER))
+                .build();
+
+        when(userProfileRepository.findById(userId)).thenReturn(Optional.of(profile));
+        when(kafkaTemplate.send(any(), any(), any()))
+                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("Kafka broker down")));
+
+        UpdateRolesRequest request = new UpdateRolesRequest(Set.of(Role.ROLE_USER, Role.ROLE_ADMIN));
+
+        assertThatThrownBy(() -> userService.updateRoles(userId, request))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessageContaining("Kafka");
+
     }
 
 }

@@ -170,7 +170,7 @@ class OrderServiceTest {
                 .totalAmount(new BigDecimal("200.00"))
                 .build();
 
-        when(orderRepository.findByIdAndUserId(orderId, userId)).thenReturn(Optional.of(existingOrder));
+        when(orderRepository.findByIdAndUserIdWithLock(orderId, userId)).thenReturn(Optional.of(existingOrder));
         when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
         when(inventoryGrpcClient.releaseStock(orderId.toString())).thenReturn(true);
 
@@ -193,13 +193,58 @@ class OrderServiceTest {
         UUID userId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
 
-        when(orderRepository.findByIdAndUserId(orderId, userId)).thenReturn(Optional.empty());
+        when(orderRepository.findByIdAndUserIdWithLock(orderId, userId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> orderService.cancelOrder(orderId, userId, "Test reason"))
                 .isInstanceOf(NoSuchElementException.class);
 
         verify(inventoryGrpcClient, never()).releaseStock(anyString());
         verify(outboxMessageRepository, never()).save(any(OutboxMessage.class));
+    }
+
+    @Test
+    @DisplayName("Отмена заказа: повторная отмена CANCELLED заказа идемпотентна")
+    void cancelOrderShouldBeIdempotentWhenAlreadyCancelled() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+
+        Order cancelledOrder = Order.builder()
+                .id(orderId)
+                .userId(userId)
+                .status(OrderStatus.CANCELLED)
+                .cancelReason("Earlier cancel")
+                .totalAmount(new BigDecimal("200.00"))
+                .build();
+
+        when(orderRepository.findByIdAndUserIdWithLock(orderId, userId))
+                .thenReturn(Optional.of(cancelledOrder));
+
+        OrderResponse response = orderService.cancelOrder(orderId, userId, "Retry cancel");
+
+        assertThat(response.status()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(response.cancelReason()).isEqualTo("Earlier cancel");
+        verifyNoInteractions(inventoryGrpcClient, outboxMessageRepository);
+    }
+
+    @Test
+    @DisplayName("Отмена заказа: заказ в статусе SHIPPED/COMPLETED -> IllegalStateException (409 Conflict)")
+    void cancelOrderShouldThrowConflictWhenOrderIsShipped() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+
+        Order shippedOrder = Order.builder()
+                .id(orderId)
+                .userId(userId)
+                .status(OrderStatus.SHIPPED)
+                .totalAmount(new BigDecimal("200.00"))
+                .build();
+
+        when(orderRepository.findByIdAndUserIdWithLock(orderId, userId))
+                .thenReturn(Optional.of(shippedOrder));
+
+        assertThatThrownBy(() -> orderService.cancelOrder(orderId, userId, "Too late"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("SHIPPED");
     }
 
     @Test
@@ -363,7 +408,7 @@ class OrderServiceTest {
                 .totalAmount(new BigDecimal("200.00"))
                 .build();
 
-        when(orderRepository.findByIdAndUserId(orderId, userId)).thenReturn(Optional.of(existingOrder));
+        when(orderRepository.findByIdAndUserIdWithLock(orderId, userId)).thenReturn(Optional.of(existingOrder));
         when(inventoryGrpcClient.releaseStock(orderId.toString())).thenReturn(false);
         when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 

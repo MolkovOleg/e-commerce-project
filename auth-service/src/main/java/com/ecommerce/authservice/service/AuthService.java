@@ -8,6 +8,7 @@ import com.ecommerce.authservice.dto.AuthResponse;
 import com.ecommerce.authservice.dto.LoginRequest;
 import com.ecommerce.authservice.dto.RefreshTokenRequest;
 import com.ecommerce.authservice.dto.RegisterRequest;
+import com.ecommerce.authservice.dto.RegisterResponse;
 import com.ecommerce.authservice.repository.RefreshTokenRepository;
 import com.ecommerce.authservice.repository.UserRepository;
 import com.ecommerce.authservice.security.JwtService;
@@ -50,14 +51,14 @@ public class AuthService {
      * ************************************
      */
     @Transactional
-    public AuthResponse register(RegisterRequest request) {
+    public RegisterResponse register(RegisterRequest request) {
         if (userRepository.existsByEmail(request.email())) {
             throw new ConflictException("User with email " + request.email() + " already exists");
         }
 
         String confirmationToken = UUID.randomUUID().toString();
 
-        // Сохранение учетных данных пользователя в базу данных
+        // Сохранение учетных данных пользователя в базу данных до подтверждения email
         User user = User.builder()
                 .email(request.email())
                 .passwordHash(passwordEncoder.encode(request.password()))
@@ -79,8 +80,13 @@ public class AuthService {
         // Отправка Avro-события через Kafka для сервиса user-service (и далее notification-service)
         sendUserCreatedEvent(savedUser);
 
-        // Создание пары токенов access + refresh
-        return generateAuthResponse(savedUser);
+        // Возврат простого ответа о регистрации пользователя без токенов
+        return RegisterResponse.builder()
+                .userId(savedUser.getId())
+                .email(savedUser.getEmail())
+                .status(savedUser.getStatus())
+                .message("Registration successful. Please confirm your email before logging in")
+                .build();
     }
 
     @Transactional
@@ -127,6 +133,10 @@ public class AuthService {
         return generateAuthResponse(token.getUser());
     }
 
+    /**
+     * Подтверждение регистрации пользователя по-одноразовому токену из письма.
+     * Перевод аккаунта из PENDING в ACTIVE и сброс токена
+     */
     @Transactional
     public void confirmRegistration(String token) {
         if (token == null || token.isBlank()) {
@@ -135,6 +145,10 @@ public class AuthService {
 
         User user = userRepository.findByConfirmationToken(token)
                 .orElseThrow(() -> new IllegalArgumentException("Invalid confirmation token"));
+
+        if (user.getStatus() == UserStatus.BLOCKED) {
+            throw new LockedException("User account is blocked");
+        }
 
         user.setStatus(UserStatus.ACTIVE);
         user.setConfirmationToken(null);

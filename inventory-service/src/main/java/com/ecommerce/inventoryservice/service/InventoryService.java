@@ -78,6 +78,10 @@ public class InventoryService {
             return false;
         }
 
+        // Формируем блокировку для одного orderId, чтобы компенсация releaseStock при таймауте gRPC
+        // не записала tombstone раньше COMMIT
+        stockReservationRepository.lockByOrderId(orderId);
+
         // Защита от гонки во времени (Out-of-Order): если компенсация releaseStock пришла раньше запоздалого запроса
         // на бронь (например, после таймаута клиента), наличие tombstone-маркера RELEASED запрещает резервирование
         if (stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.RELEASED)) {
@@ -148,6 +152,9 @@ public class InventoryService {
     @Transactional
     public void releaseStock(String orderId) {
         log.info("Release items if some problems with orderId={}", orderId);
+
+        // Гарантируем, что параллельный reserveStock по этому же orderId либо уже закоммитился, либо откатился
+        stockReservationRepository.lockByOrderId(orderId);
 
         // Поиск с сортировкой по stockId для согласования порядка и взятия блокировок
         List<StockReservation> reservations = stockReservationRepository

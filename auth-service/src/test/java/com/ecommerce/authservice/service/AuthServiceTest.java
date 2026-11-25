@@ -8,6 +8,7 @@ import com.ecommerce.authservice.dto.AuthResponse;
 import com.ecommerce.authservice.dto.LoginRequest;
 import com.ecommerce.authservice.dto.RefreshTokenRequest;
 import com.ecommerce.authservice.dto.RegisterRequest;
+import com.ecommerce.authservice.dto.RegisterResponse;
 import com.ecommerce.authservice.repository.RefreshTokenRepository;
 import com.ecommerce.authservice.repository.UserRepository;
 import com.ecommerce.authservice.security.JwtService;
@@ -39,6 +40,7 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -70,15 +72,13 @@ class AuthServiceTest {
     private AuthService authService;
 
     @Test
-    @DisplayName("Успешная регистрация пользователя")
-    void testRegisterSuccessfulAuthResponse() {
+    @DisplayName("Успешная регистрация: пользователь в статусе PENDING, токены не выдаются до подтверждения")
+    void testRegisterSuccessfulReturnsPendingResponseWithoutTokens() {
         RegisterRequest request = new RegisterRequest(
                 "test@example.com",
                 "Password123!");
-
         when(userRepository.existsByEmail("test@example.com")).thenReturn(false);
         when(passwordEncoder.encode("Password123!")).thenReturn("hashed_pass");
-
         UUID userId = UUID.randomUUID();
         User savedUser = User.builder()
                 .id(userId)
@@ -88,20 +88,17 @@ class AuthServiceTest {
                 .roles(Set.of(Role.ROLE_USER))
                 .confirmationToken("test-confirmation-token")
                 .build();
-
         when(userRepository.saveAndFlush(any(User.class))).thenReturn(savedUser);
         when(kafkaTemplate.send(any(), any(), any()))
                 .thenReturn(CompletableFuture.completedFuture(null));
-        when(jwtService.generateAccessToken(any(User.class))).thenReturn("access_token_mock");
-        when(jwtConfig.getRefreshTokenExpirationMs()).thenReturn(604800000L);
-        when(refreshTokenRepository.save(any(RefreshToken.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
-
-        AuthResponse response = authService.register(request);
-
+        RegisterResponse response = authService.register(request);
         assertThat(response).isNotNull();
-        assertThat(response.accessToken()).isEqualTo("access_token_mock");
-        assertThat(response.refreshToken()).isNotBlank();
+        assertThat(response.userId()).isEqualTo(userId);
+        assertThat(response.email()).isEqualTo("test@example.com");
+        assertThat(response.status()).isEqualTo(UserStatus.PENDING);
+        // Ключевая проверка: токены не должны создаваться до подтверждения email
+        verify(jwtService, never()).generateAccessToken(any(User.class));
+        verify(refreshTokenRepository, never()).save(any(RefreshToken.class));
         verify(kafkaTemplate).send(eq("user.created"), eq(userId.toString()), any(UserCreatedEvent.class));
     }
 
@@ -332,5 +329,25 @@ class AuthServiceTest {
         assertThat(user.getStatus()).isEqualTo(UserStatus.ACTIVE);
         assertThat(user.getConfirmationToken()).isNull();
         verify(userRepository).save(user);
+    }
+
+    @Test
+    @DisplayName("Подтверждение регистрации заблокированного пользователя выбрасывает LockedException")
+    void testConfirmRegistrationBlockedUserThrowsLockedException() {
+        String token = "blocked-user-token";
+        User blockedUser = User.builder()
+                .id(UUID.randomUUID())
+                .email("blocked@example.com")
+                .status(UserStatus.BLOCKED)
+                .confirmationToken(token)
+                .build();
+
+        when(userRepository.findByConfirmationToken(token)).thenReturn(Optional.of(blockedUser));
+
+        assertThatThrownBy(() -> authService.confirmRegistration(token))
+                .isInstanceOf(LockedException.class)
+                .hasMessageContaining("User account is blocked");
+
+        verify(userRepository, never()).save(any(User.class));
     }
 }

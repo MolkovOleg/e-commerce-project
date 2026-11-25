@@ -169,12 +169,20 @@ public class OrderService {
     public OrderResponse cancelOrder(UUID orderId, UUID userId, String reason) {
         log.info("Attempting to cancel order with orderId={} by userId={}, reason={}", orderId, userId, reason);
 
-        Order order = orderRepository.findByIdAndUserId(orderId, userId)
+        Order order = orderRepository.findByIdAndUserIdWithLock(orderId, userId)
                 .orElseThrow(() -> new NoSuchElementException("Order not found with id=" + orderId));
 
-        if (order.getStatus() == OrderStatus.CANCELLED || order.getStatus() == OrderStatus.COMPLETED) {
-            log.warn("Order {} cannot be cancelled from status {}", orderId, order.getStatus());
+        // Повторный вызов отмены для уже отмененного заказа оставляем идемпотентным
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            log.warn("Order {} is already cancelled", orderId);
             return mapToOrderResponse(order);
+        }
+
+        // Отгруженный или завершенный заказ нельзя отменить без отдельного процесса возврата
+        if (order.getStatus() == OrderStatus.SHIPPED || order.getStatus() == OrderStatus.COMPLETED) {
+            throw new IllegalStateException(
+                    "Order " + orderId + " cannot be cancelled from status " + order.getStatus()
+            );
         }
 
         OrderStatus oldStatus = order.getStatus();

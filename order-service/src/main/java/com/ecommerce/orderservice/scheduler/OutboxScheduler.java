@@ -53,7 +53,7 @@ public class OutboxScheduler {
         for (OutboxMessage message : pendingMessages) {
             try {
                 if (OrderService.RELEASE_STOCK_TOPIC.equals(message.getTopic())) {
-                    // Внутренняя SAGA-компенсация: выполняем отложенное снятие брони через gRPC вместо Kafka;
+                    // Внутренняя SAGA-компенсация: выполняем отложенное снятие брони через gRPC вместо Kafka,
                     // при false бросаем исключение, чтобы Outbox оставил задачу в PENDING для повторной попытки
                     boolean released = inventoryGrpcClient.releaseStock(message.getAggregateId());
                     if (!released) {

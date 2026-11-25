@@ -1,6 +1,7 @@
 package com.ecommerce.userservice.service;
 
 import com.ecommerce.common.event.UserRolesUpdatedEvent;
+import com.ecommerce.common.exception.ServiceUnavailableException;
 import com.ecommerce.common.security.Role;
 import com.ecommerce.userservice.domain.UserAddress;
 import com.ecommerce.userservice.domain.UserProfile;
@@ -18,16 +19,20 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class UserService {
 
-    private static final String USER_ROLES_UPDATED_ROLES = "user.roles-updated";
+    private static final String USER_ROLES_UPDATED_TOPIC = "user.roles-updated";
 
     private final UserProfileRepository userProfileRepository;
     private final UserAddressRepository userAddressRepository;
@@ -97,7 +102,8 @@ public class UserService {
     public UserProfileResponse updateRoles(UUID profileId, UpdateRolesRequest request) {
         UserProfile profile = findProfileOrThrow(profileId);
 
-        profile.setRoles(request.roles());
+        // Копируем в изменяемый HashSet для безопасной работы Hibernate @ElementCollection
+        profile.setRoles(new HashSet<>(request.roles()));
 
         List<String> roleNames = request.roles().stream()
                 .map(Role::name)
@@ -111,16 +117,20 @@ public class UserService {
                 .setUpdatedAt(Instant.now())
                 .build();
 
-        kafkaTemplate.send(USER_ROLES_UPDATED_ROLES, profileId.toString(), event)
-                .whenComplete((result, ex) -> {
-                    if (ex != null) {
-                        log.error("Failed to send UserRolesUpdatedEvent for userId {}: {}",
-                                profileId, ex.getMessage());
-                    } else {
-                        log.info("Successfully sent UserRolesUpdatedEvent for userId {} to {}",
-                                profile, USER_ROLES_UPDATED_ROLES);
-                    }
-                });
+        try {
+            // Синхронное ожидание от Kafka внутри транзакции
+            kafkaTemplate.send(USER_ROLES_UPDATED_TOPIC, profileId.toString(), event)
+                    .get(5, TimeUnit.SECONDS);
+            log.info("Successfully sent UserRolesUpdatedEvent for userId {} to {}",
+                    profileId, USER_ROLES_UPDATED_TOPIC);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new ServiceUnavailableException("Interrupted while publishing user roles update", ex);
+        } catch (ExecutionException | TimeoutException ex) {
+            log.error("Failed to send UserRolesUpdatedEvent for userId {}: {}",
+                    profileId, ex.getMessage());
+            throw new ServiceUnavailableException("Failed to synchronize user roles with Kafka", ex);
+        }
 
         log.info("Updated roles for userId={}", profileId);
         return mapToProfileResponse(profile);

@@ -7,6 +7,7 @@ import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpResponse;
@@ -26,17 +27,34 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     public static final String USER_ROLES_HEADER = "X-User-Roles";
     public static final String USER_EMAIL_HEADER = "X-User-Email";
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final String PRODUCTS_PATH_PREFIX = "/api/v1/products";
+
     private static final List<String> PUBLIC_PATH_PREFIXES = List.of(
             "/api/v1/auth",
             "/actuator",
             "/v3/api-docs",
-            "/swagger-ui"
+            "/swagger-ui",
+            "/swagger-ui.html"
     );
 
     private final JwtValidator jwtValidator;
 
-    public static boolean isPublicPath(String path) {
-        return PUBLIC_PATH_PREFIXES.stream().anyMatch(path::startsWith);
+    /**
+     * Проверяет, является ли запрос публичным с учетом HTTP-метода
+     */
+    public static boolean isPublicRequest(HttpMethod method, String path) {
+        if (path == null) {
+            return false;
+        }
+
+        if (PUBLIC_PATH_PREFIXES.stream().anyMatch(prefix -> matchesPrefix(path, prefix))) {
+            return true;
+        }
+        return HttpMethod.GET.equals(method) && matchesPrefix(path, PRODUCTS_PATH_PREFIX);
+    }
+
+    private static boolean matchesPrefix(String path, String prefix) {
+        return path.equals(prefix) || path.startsWith(prefix + "/");
     }
 
     @Override
@@ -53,14 +71,22 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
         ServerWebExchange cutExchange = exchange.mutate().request(cutRequest).build();
         String path = cutRequest.getURI().getPath();
+        HttpMethod method = cutRequest.getMethod();
+        String authHeader = cutRequest.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
 
-        // 2. Публичные пути пропускаем дальше только с очищенными заголовками
-        if (isPublicPath(path)) {
+        // 2. Публичные пути пропускаем дальше только с очищенными заголовками без 401
+        // Если передан валидный Bearer JWT - обогащаем X-User-*
+        if (isPublicRequest(method, path)) {
+            if (StringUtils.hasText(authHeader) && authHeader.startsWith(BEARER_PREFIX)) {
+                String token = authHeader.substring(BEARER_PREFIX.length());
+                if (jwtValidator.isTokenValid(token)) {
+                    return chain.filter(enrichWithUserHeaders(cutExchange, cutRequest, token));
+                }
+            }
             return chain.filter(cutExchange);
         }
 
-        // 3. Проверка токена для защищенных путей
-        String authHeader = cutRequest.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
+        // 3. Проверка токена для защищенных путей наличие и валидность Bearer JWT строго обязателен
         if (!StringUtils.hasText(authHeader) || !authHeader.startsWith(BEARER_PREFIX)) {
             log.warn("Missing or invalid Authorization header for path: {}", path);
             return onError(cutExchange);
@@ -73,19 +99,27 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             return onError(cutExchange);
         }
 
+        // 4. Теперь инжектируем проверенные заголовки из подписанного JWT
+        return chain.filter(enrichWithUserHeaders(cutExchange, cutRequest, token));
+    }
+
+    private ServerWebExchange enrichWithUserHeaders(
+            ServerWebExchange exchange,
+            ServerHttpRequest request,
+            String token) {
+
         String userId = jwtValidator.extractUserId(token);
         String email = jwtValidator.extractEmail(token);
         List<String> roles = jwtValidator.extractRoles(token);
-        String rolesHeader = roles != null ? String.join(", ", roles) : "";
+        String rolesHeaders = roles != null ? String.join(", ", roles) : "";
 
-        // 4. Теперь инжектируем проверенные заголовки из подписанного JWT
-        ServerHttpRequest mutatedRequest = cutRequest.mutate()
+        ServerHttpRequest mutatedRequest = request.mutate()
                 .header(USER_ID_HEADER, userId != null ? userId : "")
                 .header(USER_EMAIL_HEADER, email != null ? email : "")
-                .header(USER_ROLES_HEADER, rolesHeader)
+                .header(USER_ROLES_HEADER, rolesHeaders)
                 .build();
 
-        return chain.filter(cutExchange.mutate().request(mutatedRequest).build());
+        return exchange.mutate().request(mutatedRequest).build();
     }
 
     private Mono<Void> onError(ServerWebExchange exchange) {

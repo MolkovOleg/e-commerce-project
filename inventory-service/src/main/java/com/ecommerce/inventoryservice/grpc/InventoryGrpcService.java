@@ -9,6 +9,8 @@ import com.ecommerce.common.grpc.inventory.ReserveStockRequest;
 import com.ecommerce.common.grpc.inventory.ReserveStockResponse;
 import com.ecommerce.inventoryservice.dto.InventoryResponse;
 import com.ecommerce.inventoryservice.service.InventoryService;
+import io.grpc.Context;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,7 +23,7 @@ import java.util.NoSuchElementException;
 @RequiredArgsConstructor
 public class InventoryGrpcService extends InventoryServiceGrpc.InventoryServiceImplBase {
 
-    private final InventoryService  inventoryService;
+    private final InventoryService inventoryService;
 
     /**
      * Проверка доступности товара по gRPC
@@ -45,12 +47,21 @@ public class InventoryGrpcService extends InventoryServiceGrpc.InventoryServiceI
             responseObserver.onCompleted();
         } catch (NoSuchElementException ex) {
             log.error("gRPC CheckStock error for stockId {}", stockId, ex);
-            responseObserver.onError(ex);
+            responseObserver.onError(Status.NOT_FOUND
+                    .withDescription(ex.getMessage())
+                    .asRuntimeException());
+        } catch (Exception ex) {
+            log.error("gRPC CheckStock internal error for stockId={}", stockId, ex);
+            responseObserver.onError(Status.INTERNAL
+                    .withDescription("Failed to check stock: " + ex.getMessage())
+                    .asRuntimeException());
         }
     }
 
     /**
      * Атомарное резервирование товара (с пессимистичной блокировкой)
+     * Бизнес отказ (нехватка товара) возвращается как success=false;
+     * Все остальные технические сбои отдается понятными ошибками со статусами
      */
     @Override
     public void reserveStock(ReserveStockRequest request, StreamObserver<ReserveStockResponse> responseObserver) {
@@ -70,19 +81,21 @@ public class InventoryGrpcService extends InventoryServiceGrpc.InventoryServiceI
             responseObserver.onNext(grpcResponse);
             responseObserver.onCompleted();
         } catch (Exception ex) {
-            log.error("gRPC ReserveStock error for orderId {}", orderId, ex);
-            ReserveStockResponse grpcResponse = ReserveStockResponse.newBuilder()
-                    .setOrderId(orderId)
-                    .setSuccess(false)
-                    .setMessage("Reservation failed due to internal error: " + ex.getMessage())
-                    .build();
-            responseObserver.onNext(grpcResponse);
-            responseObserver.onCompleted();
+            log.error("gRPC ReserveStock error for orderId={}", orderId, ex);
+            Status status = Context.current().isCancelled()
+                    ? Status.CANCELLED
+                    : Status.INTERNAL;
+
+            responseObserver.onError(status
+                    .withDescription("Reservation failed due to internal error: " + ex.getMessage())
+                    .withCause(ex)
+                    .asRuntimeException());
         }
     }
 
     /**
-     * SAGA компенсация: снятие резерва при отмене/сбое
+     * SAGA компенсация: снятие резерва при отмене/сбое.
+     * Технические сбои отдаем через onError, чтобы клиент фиксировал их в Outbox
      */
     @Override
     public void releaseStock(ReleaseStockRequest request, StreamObserver<ReleaseStockResponse> responseObserver) {
@@ -100,16 +113,13 @@ public class InventoryGrpcService extends InventoryServiceGrpc.InventoryServiceI
 
             responseObserver.onNext(grpcResponse);
             responseObserver.onCompleted();
-        } catch (Exception ex)  {
+        } catch (Exception ex) {
             log.error("gRPC ReleaseStock error for orderId {}", orderId, ex);
-            ReleaseStockResponse grpcResponse = ReleaseStockResponse.newBuilder()
-                    .setOrderId(orderId)
-                    .setSuccess(false)
-                    .setMessage("ReleaseStock failed due to internal error: " + ex.getMessage())
-                    .build();
 
-            responseObserver.onNext(grpcResponse);
-            responseObserver.onCompleted();
+            responseObserver.onError(Status.INTERNAL
+                    .withDescription("ReleaseStock failed due to internal error: " + ex.getMessage())
+                    .withCause(ex)
+                    .asRuntimeException());
         }
     }
 }
