@@ -29,6 +29,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -178,6 +179,113 @@ class InventoryServiceTest {
 
 
         verify(stockReservationRepository, never()).save(any(StockReservation.class));
+    }
+
+    @Test
+    @DisplayName("CommitStock: списание физического остатка, сортировка блокировок и статус COMMITTED")
+    void testCommitStockShouldDeductPhysicalAndReservedStockInSortedOrder() {
+        String orderId = "order-commit-1";
+
+        StockReservation resB = StockReservation.builder()
+                .id(UUID.randomUUID())
+                .orderId(orderId)
+                .stockId("SKU-B")
+                .quantity(2)
+                .status(ReservationStatus.RESERVED)
+                .build();
+
+        StockReservation resA = StockReservation.builder()
+                .id(UUID.randomUUID())
+                .orderId(orderId)
+                .stockId("SKU-A")
+                .quantity(3)
+                .status(ReservationStatus.RESERVED)
+                .build();
+
+        InventoryItem itemA = InventoryItem.builder()
+                .id(UUID.randomUUID())
+                .stockId("SKU-A")
+                .quantity(10)
+                .reservedQuantity(3)
+                .build();
+
+        InventoryItem itemB = InventoryItem.builder()
+                .id(UUID.randomUUID())
+                .stockId("SKU-B")
+                .quantity(5)
+                .reservedQuantity(2)
+                .build();
+
+        // Возвращаем в обратном порядке для проверки сортировки перед FOR UPDATE
+        when(stockReservationRepository.findAllByOrderIdAndStatus(orderId, ReservationStatus.RESERVED))
+                .thenReturn(List.of(resB, resA));
+        when(inventoryRepository.findByStockIdWithLock("SKU-A")).thenReturn(Optional.of(itemA));
+        when(inventoryRepository.findByStockIdWithLock("SKU-B")).thenReturn(Optional.of(itemB));
+
+        inventoryService.commitStock(orderId);
+
+        // Проверяем списание физического остатка(quantity) и резерва(reservedQuantity)
+        assertThat(itemA.getQuantity()).isEqualTo(7);
+        assertThat(itemA.getReservedQuantity()).isZero();
+        assertThat(itemB.getQuantity()).isEqualTo(3);
+        assertThat(itemB.getReservedQuantity()).isZero();
+        assertThat(resA.getStatus()).isEqualTo(ReservationStatus.COMMITTED);
+        assertThat(resB.getStatus()).isEqualTo(ReservationStatus.COMMITTED);
+
+        // Фиксируем строгую иерархию блокировок: advisor lock -> SKU-A -> SKU-B
+        InOrder inOrder = inOrder(stockReservationRepository, inventoryRepository);
+        inOrder.verify(stockReservationRepository).lockByOrderId(orderId);
+        inOrder.verify(inventoryRepository).findByStockIdWithLock("SKU-A");
+        inOrder.verify(inventoryRepository).findByStockIdWithLock("SKU-B");
+    }
+
+    @Test
+    @DisplayName("CommitStock: повторный вызов для уже COMMITTED заказа проходит идемпотентно")
+    void testCommitStockShouldBeIdempotentWhenAlreadyCommitted() {
+        String orderId = "order-already-committed";
+
+        when(stockReservationRepository.findAllByOrderIdAndStatus(orderId, ReservationStatus.RESERVED))
+                .thenReturn(List.of());
+        when(stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.COMMITTED))
+                .thenReturn(true);
+
+        inventoryService.commitStock(orderId);
+
+        verifyNoMoreInteractions(inventoryRepository);
+        verify(stockReservationRepository, never()).save(any(StockReservation.class));
+    }
+
+    @Test
+    @DisplayName("CommitStock: отсутствие активной и подтверждённой брони -> IllegalStateException")
+    void testCommitStockShouldThrowWhenNoActiveReservationFound() {
+        String orderId = "order-no-reservation";
+
+        when(stockReservationRepository.findAllByOrderIdAndStatus(orderId, ReservationStatus.RESERVED))
+                .thenReturn(List.of());
+        when(stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.COMMITTED))
+                .thenReturn(false);
+
+        assertThatThrownBy(() -> inventoryService.commitStock(orderId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(orderId);
+
+        verifyNoInteractions(inventoryRepository);
+    }
+
+    @Test
+    @DisplayName("InventoryItem.commitReservation: валидация неположительного количества и нехватки резерва")
+    void testCommitReservationValidation() {
+        InventoryItem item = InventoryItem.builder()
+                .stockId("SKU-VALID")
+                .quantity(5)
+                .reservedQuantity(2)
+                .build();
+
+        assertThatThrownBy(() -> item.commitReservation(0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> item.commitReservation(3))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("SKU-VALID");
     }
 
     @Test

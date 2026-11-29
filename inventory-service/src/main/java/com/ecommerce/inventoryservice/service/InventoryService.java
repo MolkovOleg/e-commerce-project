@@ -147,6 +147,47 @@ public class InventoryService {
     }
 
     /**
+     * Финальное списание зарезервированного товара при переходе заказа в COMPLETED (gRPC CommitStock).
+     * Идемпотентен при повторном вызове, если брони заказа уже переведены в COMMITED.
+     */
+    @Transactional
+    public void commitStock(String orderId) {
+        log.info("Committing reserved stock for orderId={}", orderId);
+
+        // Сериализуем операции с бронями этого заказа относительно reserveStock/releaseStock
+        stockReservationRepository.lockByOrderId(orderId);
+
+        List<StockReservation> reservations = stockReservationRepository
+                .findAllByOrderIdAndStatus(orderId, ReservationStatus.RESERVED)
+                .stream()
+                .sorted(Comparator.comparing(StockReservation::getStockId))
+                .toList();
+
+        if (reservations.isEmpty()) {
+            if (stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.COMMITTED)) {
+                log.warn("Stock already committed for orderId={}, returning idempotently", orderId);
+                return;
+            }
+            throw new IllegalStateException("No active RESERVED stock found to commit for orderId=" + orderId);
+        }
+
+        for (StockReservation reservation : reservations) {
+            InventoryItem item = inventoryRepository.findByStockIdWithLock(reservation.getStockId())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Inventory item not found for stockId=" + reservation.getStockId()
+                    ));
+
+            item.commitReservation(reservation.getQuantity());
+            inventoryRepository.save(item);
+
+            reservation.setStatus(ReservationStatus.COMMITTED);
+            stockReservationRepository.save(reservation);
+        }
+
+        log.info("Successfully committed {} stock reservations for orderId={}", reservations.size(), orderId);
+    }
+
+    /**
      * Компенсирующее действие SAGA: снятие резерва при сбое заказа (gRPC ReleaseStock)
      */
     @Transactional

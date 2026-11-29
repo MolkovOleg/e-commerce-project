@@ -223,4 +223,39 @@ class InventoryServiceIT {
         assertThat(inventoryService.getStock("SKU-A").reservedQuantity()).isEqualTo(20);
         assertThat(inventoryService.getStock("SKU-B").reservedQuantity()).isEqualTo(30);
     }
+
+    @Test
+    @DisplayName("SAGA CommitStock: списание физического остатка, перевод в COMMITTED и идемпотентный повтор")
+    void commitStockShouldDeductPhysicalStockAndBeIdempotentInPostgres() {
+        String stockId = "SKU-COMMIT-IT";
+        String orderId = UUID.randomUUID().toString();
+        inventoryService.replenishStock(new ReplenishStockRequest(stockId, 10));
+
+        StockItem item = StockItem.newBuilder()
+                .setStockId(stockId)
+                .setQuantity(3)
+                .build();
+
+        assertThat(inventoryService.reserveStock(orderId, List.of(item))).isTrue();
+
+        // Финальное списание при COMPLETED
+        inventoryService.commitStock(orderId);
+
+        InventoryResponse afterCommit = inventoryService.getStock(stockId);
+        assertThat(afterCommit.quantity()).isEqualTo(7);
+        assertThat(afterCommit.reservedQuantity()).isZero();
+        assertThat(afterCommit.availableQuantity()).isEqualTo(7);
+
+        List<StockReservation> committedReservations = stockReservationRepository
+                .findAllByOrderIdAndStatus(orderId, ReservationStatus.COMMITTED);
+
+        assertThat(committedReservations).hasSize(1);
+
+        // Проверка идемпотентности при ретрае
+        inventoryService.commitStock(orderId);
+
+        InventoryResponse afterRetry = inventoryService.getStock(stockId);
+        assertThat(afterRetry.quantity()).isEqualTo(7);
+        assertThat(afterRetry.reservedQuantity()).isZero();
+    }
 }

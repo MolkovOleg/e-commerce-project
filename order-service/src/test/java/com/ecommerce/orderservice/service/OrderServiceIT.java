@@ -138,7 +138,7 @@ class OrderServiceIT {
     }
 
     @Test
-    @DisplayName("Создание заказа: отказ склада по gRPC -> заказ CANCELLED, в Outbox нет событий")
+    @DisplayName("Создание заказа: отказ склада по gRPC -> заказ CANCELLED, Outbox принимает отмененный заказ")
     void createOrderShouldCancelOrderWithoutOutboxWhenStockUnavailable() {
         UUID userId = UUID.randomUUID();
         CreateOrderRequest request = new CreateOrderRequest(List.of(
@@ -155,9 +155,13 @@ class OrderServiceIT {
         Order savedOrder = orderRepository.findById(response.id()).orElseThrow();
         assertThat(savedOrder.getStatus()).isEqualTo(OrderStatus.CANCELLED);
 
-        // Событий в Outbox БД никаких не должно было отправиться
         List<OutboxMessage> outboxMessages = outboxMessageRepository.findAll();
-        assertThat(outboxMessages).isEmpty();
+        assertThat(outboxMessages).hasSize(1);
+
+        OutboxMessage message = outboxMessages.getFirst();
+        assertThat(message.getTopic()).isEqualTo(OrderService.ORDER_STATUS_CHANGED_TOPIC);
+        assertThat(message.getPayload()).contains("NEW", "CANCELLED", "Insufficient stock or unavailable");
+
     }
 
     @Test
@@ -268,5 +272,44 @@ class OrderServiceIT {
 
         List<OutboxMessage> processed = outboxMessageRepository.findAll();
         assertThat(processed).allSatisfy(msg -> assertThat(msg.getStatus()).isEqualTo(OutboxStatus.SENT));
+    }
+
+    @Test
+    @DisplayName("Полный жизненный цикл заказа: RESERVED -> PAID -> SHIPPED -> COMPLETED + CommitStock + 4 события Outbox")
+    void fullOrderLifecycleShouldCompleteOrderAndPersistOutboxEvents() {
+        UUID userId = UUID.randomUUID();
+
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new OrderItemRequest("SKU-100", 1, null)
+        ));
+
+        when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenReturn(true);
+
+        OrderResponse created = orderService.createOrder(userId, request);
+        assertThat(created.status()).isEqualTo(OrderStatus.RESERVED);
+
+        OrderResponse paid = orderService.payOrder(created.id(), userId);
+        assertThat(paid.status()).isEqualTo(OrderStatus.PAID);
+
+        OrderResponse shipped = orderService.shipOrder(paid.id());
+        assertThat(shipped.status()).isEqualTo(OrderStatus.SHIPPED);
+
+        OrderResponse completed = orderService.completeOrder(shipped.id());
+        assertThat(completed.status()).isEqualTo(OrderStatus.COMPLETED);
+
+        verify(inventoryGrpcClient).commitStock(shipped.id().toString());
+
+        Order orderInDb = orderRepository.findById(completed.id()).orElseThrow();
+        assertThat(orderInDb.getStatus()).isEqualTo(OrderStatus.COMPLETED);
+
+        List<OutboxMessage> outboxMessages = outboxMessageRepository.findAll();
+        assertThat(outboxMessages).hasSize(4);
+        assertThat(outboxMessages).extracting(OutboxMessage::getTopic)
+                .containsExactlyInAnyOrder(
+                        OrderService.ORDER_CREATED_TOPIC,
+                        OrderService.ORDER_STATUS_CHANGED_TOPIC,
+                        OrderService.ORDER_STATUS_CHANGED_TOPIC,
+                        OrderService.ORDER_STATUS_CHANGED_TOPIC
+                );
     }
 }

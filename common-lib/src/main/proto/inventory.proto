@@ -16,6 +16,9 @@ service InventoryService {
 
   // Компенсирующее действие SAGA: снятие брони товара при отмене/сбое заказа
   rpc ReleaseStock (ReleaseStockRequest) returns (ReleaseStockResponse);
+
+  // Финальное списание зарезервированного товара при завершение заказа (COMPLETED)
+  rpc CommitStock (CommitStockRequest) returns (CommitStockResponse);
 }
 
 // Элемент заказа: артикул и запрашиваемое количество
@@ -57,6 +60,18 @@ message ReleaseStockRequest {
 
 // Ответ на отмену заказа
 message ReleaseStockResponse {
+  string order_id = 1;
+  bool success = 2;
+  string message = 3;
+}
+
+// Запрос на финальное списание резерва
+message CommitStockRequest {
+  string order_id = 1;
+}
+
+// Ответ на финальное списание резерва
+message CommitStockResponse {
   string order_id = 1;
   bool success = 2;
   string message = 3;

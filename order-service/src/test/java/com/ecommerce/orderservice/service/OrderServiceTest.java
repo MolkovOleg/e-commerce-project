@@ -41,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -134,11 +135,15 @@ class OrderServiceTest {
         when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenReturn(false);
         when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
-        OrderResponse response = orderService.createOrder(userId, request);
+        orderService.createOrder(userId, request);
 
-        assertThat(response.status()).isEqualTo(OrderStatus.CANCELLED);
-        assertThat(response.cancelReason()).isEqualTo("Insufficient stock or unavailable");
-        verify(outboxMessageRepository, never()).save(any(OutboxMessage.class));
+        ArgumentCaptor<OutboxMessage> outboxCaptor = ArgumentCaptor.forClass(OutboxMessage.class);
+        verify(outboxMessageRepository).save(outboxCaptor.capture());
+
+        OutboxMessage outboxMessage = outboxCaptor.getValue();
+        assertThat(outboxMessage.getTopic()).isEqualTo(OrderService.ORDER_STATUS_CHANGED_TOPIC);
+        assertThat(outboxMessage.getPayload()).contains("NEW", "CANCELLED", "Insufficient stock or unavailable");
+
     }
 
     @Test
@@ -427,5 +432,139 @@ class OrderServiceTest {
                 OrderService.RELEASE_STOCK_TOPIC,
                 OrderService.ORDER_STATUS_CHANGED_TOPIC
         );
+    }
+
+    @Test
+    @DisplayName("Оплата заказа: RESERVED -> PAID и событие order.status-changed в Outbox")
+    void payOrderShouldTransitionFromReservedToPaidAndSaveOutbox() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+
+        Order order = Order.builder()
+                .id(orderId)
+                .userId(userId)
+                .status(OrderStatus.RESERVED)
+                .totalAmount(new BigDecimal("500.00"))
+                .build();
+
+        when(orderRepository.findByIdAndUserIdWithLock(orderId, userId)).thenReturn(Optional.of(order));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+        OrderResponse response = orderService.payOrder(orderId, userId);
+
+        assertThat(response.status()).isEqualTo(OrderStatus.PAID);
+        ArgumentCaptor<OutboxMessage> outboxCaptor = ArgumentCaptor.forClass(OutboxMessage.class);
+        verify(outboxMessageRepository).save(outboxCaptor.capture());
+
+        assertThat(outboxCaptor.getValue().getTopic()).isEqualTo(OrderService.ORDER_STATUS_CHANGED_TOPIC);
+        assertThat(outboxCaptor.getValue().getPayload()).contains("RESERVED", "PAID");
+    }
+
+    @Test
+    @DisplayName("Отгрузка заказа: PAID -> SHIPPED и событие order.status-changed в Outbox")
+    void shipOrderShouldTransitionFromPaidToShippedAndSaveOutbox() {
+        UUID orderId = UUID.randomUUID();
+        Order order = Order.builder()
+                .id(orderId)
+                .userId(UUID.randomUUID())
+                .status(OrderStatus.PAID)
+                .totalAmount(new BigDecimal("500.00"))
+                .build();
+
+        when(orderRepository.findByIdWithLock(orderId)).thenReturn(Optional.of(order));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+        OrderResponse response = orderService.shipOrder(orderId);
+
+        assertThat(response.status()).isEqualTo(OrderStatus.SHIPPED);
+        ArgumentCaptor<OutboxMessage> outboxCaptor = ArgumentCaptor.forClass(OutboxMessage.class);
+        verify(outboxMessageRepository).save(outboxCaptor.capture());
+        assertThat(outboxCaptor.getValue().getPayload()).contains("PAID", "SHIPPED");
+    }
+
+    @Test
+    @DisplayName("Отгрузка неоплаченного заказа (RESERVED) -> IllegalStateException (409 Conflict)")
+    void shipOrderShouldThrowConflictWhenOrderIsNotPaid() {
+        UUID orderId = UUID.randomUUID();
+        Order order = Order.builder()
+                .id(orderId)
+                .userId(UUID.randomUUID())
+                .status(OrderStatus.RESERVED)
+                .totalAmount(new BigDecimal("500.00"))
+                .build();
+
+        when(orderRepository.findByIdWithLock(orderId)).thenReturn(Optional.of(order));
+
+        assertThatThrownBy(() -> orderService.shipOrder(orderId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("RESERVED");
+
+        verifyNoInteractions(outboxMessageRepository);
+    }
+
+    @Test
+    @DisplayName("Завершение заказа: вызов gRPC CommitStock, перевод SHIPPED -> COMPLETED и Outbox")
+    void completeOrderShouldCommitStockAndTransitionToCompleted() {
+        UUID orderId = UUID.randomUUID();
+        Order order = Order.builder()
+                .id(orderId)
+                .userId(UUID.randomUUID())
+                .status(OrderStatus.SHIPPED)
+                .totalAmount(new BigDecimal("500.00"))
+                .build();
+
+        when(orderRepository.findByIdWithLock(orderId)).thenReturn(Optional.of(order));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+        OrderResponse response = orderService.completeOrder(orderId);
+
+        assertThat(response.status()).isEqualTo(OrderStatus.COMPLETED);
+        verify(inventoryGrpcClient).commitStock(orderId.toString());
+
+        ArgumentCaptor<OutboxMessage> outboxCaptor = ArgumentCaptor.forClass(OutboxMessage.class);
+        verify(outboxMessageRepository).save(outboxCaptor.capture());
+        assertThat(outboxCaptor.getValue().getPayload()).contains("SHIPPED", "COMPLETED");
+    }
+
+    @Test
+    @DisplayName("Завершение заказа не из SHIPPED (например, RESERVED) -> IllegalStateException БЕЗ вызова CommitStock")
+    void completeOrderShouldNotCallCommitStockWhenOrderIsNotShipped() {
+        UUID orderId = UUID.randomUUID();
+        Order order = Order.builder()
+                .id(orderId)
+                .userId(UUID.randomUUID())
+                .status(OrderStatus.RESERVED)
+                .totalAmount(new BigDecimal("500.00"))
+                .build();
+
+        when(orderRepository.findByIdWithLock(orderId)).thenReturn(Optional.of(order));
+
+        assertThatThrownBy(() -> orderService.completeOrder(orderId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("RESERVED");
+
+        verifyNoInteractions(inventoryGrpcClient, outboxMessageRepository);
+    }
+
+    @Test
+    @DisplayName("Завершение заказа при упавшем складе -> ServiceUnavailableException, статус не меняется")
+    void completeOrderShouldThrowServiceUnavailableWhenCommitStockFails() {
+        UUID orderId = UUID.randomUUID();
+        Order order = Order.builder()
+                .id(orderId)
+                .userId(UUID.randomUUID())
+                .status(OrderStatus.SHIPPED)
+                .totalAmount(new BigDecimal("500.00"))
+                .build();
+
+        when(orderRepository.findByIdWithLock(orderId)).thenReturn(Optional.of(order));
+        doThrow(new ServiceUnavailableException("Inventory down"))
+                .when(inventoryGrpcClient).commitStock(orderId.toString());
+
+        assertThatThrownBy(() -> orderService.completeOrder(orderId))
+                .isInstanceOf(ServiceUnavailableException.class);
+
+        verify(orderRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(outboxMessageRepository);
     }
 }

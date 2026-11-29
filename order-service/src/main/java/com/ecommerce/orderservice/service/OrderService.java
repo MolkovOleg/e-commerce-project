@@ -123,6 +123,12 @@ public class OrderService {
             order.setCancelReason("Insufficient stock or unavailable");
 
             Order savedCancelledOrder = orderRepository.save(order);
+            saveOrderStatusChangedOutboxMessage(
+                    savedCancelledOrder,
+                    OrderStatus.NEW.name(),
+                    OrderStatus.CANCELLED.name(),
+                    savedCancelledOrder.getCancelReason()
+            );
             return mapToOrderResponse(savedCancelledOrder);
         }
 
@@ -231,6 +237,85 @@ public class OrderService {
     public Page<OrderResponse> getUserOrders(UUID userId, Pageable pageable) {
         return orderRepository.findAllByUserId(userId, pageable)
                 .map(this::mapToOrderResponse);
+    }
+
+    /**
+     * Оплата заказа владельцем: RESERVED -> PAID
+     */
+    @Transactional
+    public OrderResponse payOrder(UUID orderId, UUID userId) {
+        log.info("Processing payment for orderId={}, userId={}", orderId, userId);
+
+        Order order = orderRepository.findByIdAndUserIdWithLock(orderId, userId)
+                .orElseThrow(() -> new NoSuchElementException("Order not found with id=" + orderId));
+
+        return transitionOrderStatus(order, OrderStatus.RESERVED, OrderStatus.PAID, "Order paid");
+    }
+
+    /**
+     * Передача заказа в доставку менеджером/администратором: PAID -> SHIPPED
+     */
+    @Transactional
+    public OrderResponse shipOrder(UUID orderId) {
+        log.info("Shipping order for orderId={}", orderId);
+
+        Order order = orderRepository.findByIdWithLock(orderId)
+                .orElseThrow(() -> new NoSuchElementException("Order not found with id=" + orderId));
+
+        return transitionOrderStatus(order, OrderStatus.PAID, OrderStatus.SHIPPED, "Order shipped");
+    }
+
+    /**
+     * Завершение заказа менеджером/администратором: SHIPPED -> COMPLETED.
+     * Валидация статуса выполняется строго ДО gRPC-вызова CommitStock, чтобы при невалидном статусе
+     * случайно не записать резерв со склада.
+     */
+    @Transactional
+    public OrderResponse completeOrder(UUID orderId) {
+        log.info("Completing order for orderId={}", orderId);
+
+        Order order = orderRepository.findByIdWithLock(orderId)
+                .orElseThrow(() -> new NoSuchElementException("Order not found with id=" + orderId));
+
+        if (order.getStatus() != OrderStatus.SHIPPED) {
+            throw new IllegalStateException(
+                    "Invalid order transition for orderId=" + orderId
+                            + ": cannot transition from " + order.getStatus() + " to " + OrderStatus.COMPLETED
+                            + " (expected " + OrderStatus.SHIPPED + ")"
+            );
+        }
+
+        // Финальное списание резерва со склада перед фиксацией COMPLETED
+        inventoryGrpcClient.commitStock(orderId.toString());
+
+        return transitionOrderStatus(order, OrderStatus.SHIPPED, OrderStatus.COMPLETED, "Order completed");
+    }
+
+    /**
+     * Единый метод переходов конечного автомата заказа с обновлением БД и записью события в Outbox
+     */
+    private OrderResponse transitionOrderStatus(
+            Order order,
+            OrderStatus expectedStatus,
+            OrderStatus targetStatus,
+            String reason) {
+        if (order.getStatus() != expectedStatus) {
+            throw new IllegalStateException(
+                    "Invalid order transition for orderId=" + order.getId()
+                            + ": cannot transition from " + order.getStatus() + " to " + targetStatus
+                            + " (expected " + expectedStatus + ")"
+            );
+        }
+
+        OrderStatus oldStatus = order.getStatus();
+        order.setStatus(targetStatus);
+        order.setUpdatedAt(Instant.now());
+
+        Order savedOrder = orderRepository.saveAndFlush(order);
+        saveOrderStatusChangedOutboxMessage(savedOrder, oldStatus.name(), targetStatus.name(), reason);
+
+        log.info("Order {} transitioned from {} to {}", order.getId(), oldStatus, targetStatus);
+        return mapToOrderResponse(savedOrder);
     }
 
     private void saveOrderStatusChangedOutboxMessage(Order order, String oldStatus, String newStatus, String reason) {

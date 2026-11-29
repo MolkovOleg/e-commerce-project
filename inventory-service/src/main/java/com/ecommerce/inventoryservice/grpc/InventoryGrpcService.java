@@ -2,6 +2,8 @@ package com.ecommerce.inventoryservice.grpc;
 
 import com.ecommerce.common.grpc.inventory.CheckStockRequest;
 import com.ecommerce.common.grpc.inventory.CheckStockResponse;
+import com.ecommerce.common.grpc.inventory.CommitStockRequest;
+import com.ecommerce.common.grpc.inventory.CommitStockResponse;
 import com.ecommerce.common.grpc.inventory.InventoryServiceGrpc;
 import com.ecommerce.common.grpc.inventory.ReleaseStockRequest;
 import com.ecommerce.common.grpc.inventory.ReleaseStockResponse;
@@ -90,6 +92,47 @@ public class InventoryGrpcService extends InventoryServiceGrpc.InventoryServiceI
                     .withDescription("Reservation failed due to internal error: " + ex.getMessage())
                     .withCause(ex)
                     .asRuntimeException());
+        }
+    }
+
+    /**
+     * Финальное списание зарезервированного товара при завершении заказа (COMPLETED).
+     * Нарушение бизнес-состояния (нет активной брони) возвращаем как success=false,
+     * технические сбои БД - через gRPC onError(INTERNAL)
+     */
+    @Override
+    public void commitStock(CommitStockRequest request, StreamObserver<CommitStockResponse> responseObserver) {
+        String orderId = request.getOrderId();
+        log.info("gRPC call: CommitStock for orderId={}", orderId);
+
+        try {
+            inventoryService.commitStock(orderId);
+
+            CommitStockResponse grpcResponse = CommitStockResponse.newBuilder()
+                    .setOrderId(orderId)
+                    .setSuccess(true)
+                    .setMessage("Stock committed successfully")
+                    .build();
+
+            responseObserver.onNext(grpcResponse);
+            responseObserver.onCompleted();
+        } catch (IllegalStateException ex) {
+            log.warn("gRPC CommitStock rejected for orderId={}: {}", orderId, ex.getMessage());
+            CommitStockResponse grpcResponse = CommitStockResponse.newBuilder()
+                    .setOrderId(orderId)
+                    .setSuccess(false)
+                    .setMessage(ex.getMessage())
+                    .build();
+
+            responseObserver.onNext(grpcResponse);
+            responseObserver.onCompleted();
+        } catch (Exception ex) {
+            log.error("gRPC CommitStock technical error for orderId={}", orderId, ex);
+            responseObserver.onError(Status.INTERNAL
+                    .withDescription("CommitStock failed due to internal error: " + ex.getMessage())
+                    .withCause(ex)
+                    .asRuntimeException()
+            );
         }
     }
 

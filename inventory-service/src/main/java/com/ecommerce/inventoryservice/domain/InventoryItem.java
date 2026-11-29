@@ -30,7 +30,7 @@ public class InventoryItem {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(name = "stock_id",  nullable = false, unique = true, length = 100)
+    @Column(name = "stock_id", nullable = false, unique = true, length = 100)
     private String stockId;
 
     @Column(nullable = false)
@@ -40,17 +40,17 @@ public class InventoryItem {
     private int reservedQuantity;
 
     @CreationTimestamp
-    @Column(name = "created_at",  nullable = false, updatable = false)
+    @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
     @UpdateTimestamp
-    @Column(name = "updated_at",   nullable = false)
+    @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
     /**
-     **************************************
+     * *************************************
      * Бизнес методы инкапсуляции состояния
-     **************************************
+     * *************************************
      */
 
     public int getAvailableQuantity() {
@@ -70,5 +70,21 @@ public class InventoryItem {
 
     public void release(int amount) {
         this.reservedQuantity = Math.max(0, this.reservedQuantity - amount);
+    }
+
+    public void commitReservation(int amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("Commit amount must be positive");
+        }
+
+        if (this.reservedQuantity < amount || this.quantity < amount) {
+            throw new IllegalStateException(
+                    "Not enough reserved/physical stock to commit for stockId=" + stockId
+                            + ": amount=" + amount
+                            + ", quantity=" + quantity
+                            + ", reservedQuantity=" + reservedQuantity);
+        }
+        this.reservedQuantity -= amount;
+        this.quantity -= amount;
     }
 }
