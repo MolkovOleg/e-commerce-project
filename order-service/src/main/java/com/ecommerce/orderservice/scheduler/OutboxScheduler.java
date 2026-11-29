@@ -14,7 +14,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.avro.specific.SpecificRecord;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -30,7 +29,8 @@ import java.util.concurrent.TimeUnit;
 public class OutboxScheduler {
 
     private static final int BATCH_SIZE = 50;
-    private static final int MAX_RETRIES = 5;
+    private static final long MAX_BACKOFF_SECONDS = 60L;
+    private static final int MAX_BACKOFF_SHIFT = 6;
 
     private final OutboxMessageRepository outboxMessageRepository;
     private final KafkaTemplate<String, Object> kafkaTemplate;
@@ -40,9 +40,11 @@ public class OutboxScheduler {
     @Scheduled(fixedDelayString = "${outbox.scheduler.fixed-delay:2000}")
     @Transactional
     public void processOutboxMessages() {
-        List<OutboxMessage> pendingMessages = outboxMessageRepository.findByStatusOrderByCreatedAtAsc(
-                OutboxStatus.PENDING,
-                PageRequest.of(0, BATCH_SIZE));
+        Instant now = Instant.now();
+        List<OutboxMessage> pendingMessages = outboxMessageRepository.findPendingForUpdateSkipLocked(
+                now,
+                BATCH_SIZE
+        );
 
         if (pendingMessages.isEmpty()) {
             return;
@@ -76,21 +78,35 @@ public class OutboxScheduler {
                 log.info("Successfully published outbox message id={}, topic={} aggregateId={}",
                         message.getId(), message.getTopic(), message.getAggregateId());
             } catch (Exception ex) {
-                int nextRetry = message.getRetryCount() + 1;
-                message.setRetryCount(nextRetry);
-                message.setErrorMessage(ex.getMessage());
-
-                if (nextRetry >= MAX_RETRIES) {
-                    message.setStatus(OutboxStatus.FAILED);
-                    log.error("Outbox message id={} exceeded max retries ({}) and marked as FAILED",
-                            message.getId(), MAX_RETRIES, ex);
-                } else {
-                    log.warn("Failed to publish outbox message id={} (retry {}/{}): {}",
-                            message.getId(), nextRetry, MAX_RETRIES, ex.getMessage());
+                if (ex instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
                 }
+
+                int nextRetry = message.getRetryCount() + 1;
+                long backoffSeconds = calculateBackoffSeconds(nextRetry);
+
+                // Не переводим в вечный FAILED: оставляем PENDING с экспоненциальным бэкоффом до 60с
+                message.setRetryCount(nextRetry);
+                message.setStatus(OutboxStatus.PENDING);
+                message.setNextRetryAt(Instant.now().plusSeconds(backoffSeconds));
+                message.setErrorMessage(ex.getMessage() != null
+                        ? ex.getMessage()
+                        : ex.getClass().getSimpleName()
+                );
+
+                log.warn("Failed to process outbox message id={} (retry #{}), next retry in {}s: {}",
+                        message.getId(), nextRetry, backoffSeconds, message.getErrorMessage());
             }
             outboxMessageRepository.save(message);
         }
+    }
+
+    /**
+     * Расчет экспоненциального бэкоффа
+     */
+    long calculateBackoffSeconds(int retryCount) {
+        int shift = Math.clamp(retryCount, 1, MAX_BACKOFF_SHIFT);
+        return Math.min(MAX_BACKOFF_SECONDS, 1L << shift);
     }
 
     private SpecificRecord buildAvroRecord(OutboxMessage message) throws Exception {

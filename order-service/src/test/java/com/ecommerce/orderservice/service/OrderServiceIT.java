@@ -26,6 +26,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -35,6 +36,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -311,5 +313,44 @@ class OrderServiceIT {
                         OrderService.ORDER_STATUS_CHANGED_TOPIC,
                         OrderService.ORDER_STATUS_CHANGED_TOPIC
                 );
+    }
+
+    @Test
+    @DisplayName("Outbox Backoff: сбой Kafka оставляет PENDING с nextRetryAt, повтор отправляет после наступления срока")
+    void outboxSchedulerShouldBackoffOnFailureAndRetryWhenNextRetryAtReached() {
+        UUID userId = UUID.randomUUID();
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new OrderItemRequest("SKU-PUBLISH-100", 1, null)
+        ));
+
+        when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenReturn(true);
+        orderService.createOrder(userId, request);
+
+        // 1. Kafka недоступна -> остается PENDING, retryCount = 1, nextRetryAt сдвигается в будущее
+        when(kafkaTemplate.send(anyString(), anyString(), any()))
+                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("Broker down")));
+        outboxScheduler.processOutboxMessages();
+
+        OutboxMessage afterFailure = outboxMessageRepository.findAll().getFirst();
+        assertThat(afterFailure.getStatus()).isEqualTo(OutboxStatus.PENDING);
+        assertThat(afterFailure.getRetryCount()).isEqualTo(1);
+        assertThat(afterFailure.getNextRetryAt()).isAfter(Instant.now());
+
+        // 2. Следующий тик: время nextRetryAt еще не пришло -> повторной отправки Kafka не должно быть
+        outboxScheduler.processOutboxMessages();
+        verify(kafkaTemplate, times(1)).send(anyString(), anyString(), any());
+
+        // 3. Время nextRetryAt наступило и Kafka поднялась -> сообщение отправлено (SENT)
+        afterFailure.setNextRetryAt(Instant.now().minusSeconds(1));
+        outboxMessageRepository.saveAndFlush(afterFailure);
+
+        when(kafkaTemplate.send(anyString(), anyString(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        outboxScheduler.processOutboxMessages();
+
+        OutboxMessage afterRecovery = outboxMessageRepository.findById(afterFailure.getId()).orElseThrow();
+        assertThat(afterRecovery.getStatus()).isEqualTo(OutboxStatus.SENT);
+        verify(kafkaTemplate, times(2)).send(anyString(), anyString(), any());
     }
 }

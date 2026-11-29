@@ -53,11 +53,15 @@ public class OutboxMessage {
     @Builder.Default
     private Integer retryCount = 0;
 
+    @Column(name = "next_retry_at", nullable = false)
+    @Builder.Default
+    private Instant nextRetryAt = Instant.now();
+
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
     @CreationTimestamp
-    @Column(name = "created_at",  nullable = false, updatable = false)
+    @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
     @Column(name = "processed_at")
