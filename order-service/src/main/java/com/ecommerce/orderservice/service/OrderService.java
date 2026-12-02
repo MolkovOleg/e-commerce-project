@@ -55,11 +55,18 @@ public class OrderService {
     private final ProductClient productClient;
     private final ObjectMapper objectMapper;
 
-    /**
-     * Создание заказа: SAGA + Transactional Outbox
-     */
+
     @Transactional
     public OrderResponse createOrder(UUID userId, CreateOrderRequest request) {
+        return this.createOrder(userId, "", request);
+    }
+
+    /**
+     * Создание заказа: SAGA + Transactional Outbox
+     * Сохраняет userEmail на самом заказе для последующих уведомлений о смене статуса
+     */
+    @Transactional
+    public OrderResponse createOrder(UUID userId, String userEmail, CreateOrderRequest request) {
         log.info("Starting order creation for userId={}, itemsCount={}", userId, request.items().size());
 
         // 1. Создание сущности заказа и его товаров
@@ -67,6 +74,7 @@ public class OrderService {
         Order order = Order.builder()
                 .id(orderId)
                 .userId(userId)
+                .userEmail(userEmail != null ? userEmail : "")
                 .status(OrderStatus.NEW)
                 .build();
 
@@ -323,6 +331,7 @@ public class OrderService {
                 .eventId(UUID.randomUUID())
                 .orderId(order.getId())
                 .userId(order.getUserId())
+                .userEmail(order.getUserEmail() != null ? order.getUserEmail() : "")
                 .oldStatus(oldStatus)
                 .newStatus(newStatus)
                 .reason(reason)
@@ -345,6 +354,7 @@ public class OrderService {
                 .eventId(UUID.randomUUID())
                 .orderId(order.getId())
                 .userId(order.getUserId())
+                .userEmail(order.getUserEmail() != null ? order.getUserEmail() : "")
                 .totalAmount(order.getTotalAmount())
                 .status(order.getStatus().name())
                 .items(items)

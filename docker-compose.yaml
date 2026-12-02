@@ -98,6 +98,20 @@ services:
     networks:
       - ecommerce-project
 
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: ecommerce-mailpit
+    ports:
+      - "1025:1025" # SMTP
+      - "8025:8025" # Web UI
+    healthcheck:
+      test: [ "CMD", "/mailpit", "readyz" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecommerce-project
+
   # ------------------------------------------------------------------------
   # Микросервисы платформы
   # ------------------------------------------------------------------------
@@ -318,6 +332,8 @@ services:
         condition: service_healthy
       redpanda-kafka:
         condition: service_healthy
+      mailpit:
+        condition: service_healthy
     env_file:
       - .secrets/dev/.env
     environment:
@@ -325,6 +341,9 @@ services:
       SPRING_DATA_REDIS_HOST: redis
       SPRING_KAFKA_BOOTSTRAP_SERVERS: redpanda-kafka:9092
       SCHEMA_REGISTRY_URL: http://redpanda-kafka:8081
+      SPRING_MAIL_HOST: mailpit
+      SPRING_MAIL_PORT: 1025
+      APP_BASE_URL: http://127.0.0.1:8082
     networks:
       - ecommerce-project
 

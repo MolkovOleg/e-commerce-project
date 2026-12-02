@@ -10,6 +10,7 @@ public record OrderStatusChangedPayload(
         UUID eventId,
         UUID orderId,
         UUID userId,
+        String userEmail,
         String oldStatus,
         String newStatus,
         String reason,

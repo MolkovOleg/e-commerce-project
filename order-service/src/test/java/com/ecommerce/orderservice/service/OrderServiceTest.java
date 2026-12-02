@@ -567,4 +567,35 @@ class OrderServiceTest {
         verify(orderRepository, never()).saveAndFlush(any());
         verifyNoInteractions(outboxMessageRepository);
     }
+
+    @Test
+    @DisplayName("Проброс userEmail: сохраняется в заказе и попадает в события создания и смены статуса")
+    void createAndShipOrderShouldPreserveCustomerEmailInOutboxPayloads() {
+        UUID userId = UUID.randomUUID();
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new OrderItemRequest("SKU-100", 1, null)
+        ));
+
+        when(productClient.getPublishedProduct("SKU-100")).thenReturn(
+                new ProductDetailsResponse("SKU-100", "Product-100",
+                        new BigDecimal("200.00"), "PUBLISHED")
+        );
+        when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenReturn(true);
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+        orderService.createOrder(userId, "buyer@example.com", request);
+
+        ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository).saveAndFlush(orderCaptor.capture());
+        Order createdOrder = orderCaptor.getValue();
+        createdOrder.setStatus(OrderStatus.PAID);
+
+        when(orderRepository.findByIdWithLock(createdOrder.getId())).thenReturn(Optional.of(createdOrder));
+        orderService.shipOrder(createdOrder.getId());
+
+        ArgumentCaptor<OutboxMessage> outboxCaptor = ArgumentCaptor.forClass(OutboxMessage.class);
+        verify(outboxMessageRepository, times(2)).save(outboxCaptor.capture());
+        assertThat(outboxCaptor.getAllValues())
+                .allSatisfy(msg -> assertThat(msg.getPayload()).contains("buyer@example.com"));
+    }
 }

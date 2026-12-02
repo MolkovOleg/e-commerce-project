@@ -9,6 +9,9 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.springdoc.openapi.starter.webmvc.ui)
 
+    // Email (SMTP / Mailpit)
+    implementation(libs.spring.boot.starter.mail)
+
     // MongoDB
     implementation(libs.spring.boot.starter.data.mongodb)
 

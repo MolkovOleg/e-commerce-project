@@ -1,5 +1,6 @@
 package com.ecommerce.notificationservice.ratelimit;
 
+import com.ecommerce.notificationservice.domain.NotificationChannel;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -64,10 +65,11 @@ public class LeakyBucketRateLimiter {
     }
 
     /**
-     * Проверяет, можно ли отправить уведомление пользователю
+     * Проверяет, можно ли отправить уведомление пользователю по конкретному каналу.
+     * Ключ Redis изолирован по паре userId:channel, чтобы каналы не конкурировали за одну квоту
      */
-    public boolean tryAcquire(String userId) {
-        String key = REDIS_KEY_PREFIX + userId;
+    public boolean tryAcquire(String userId, NotificationChannel channel) {
+        String key = REDIS_KEY_PREFIX + userId + ":" + channel.name();
         List<String> keys = Collections.singletonList(key);
 
         double nowInSeconds = System.currentTimeMillis() / 1000.0;
@@ -85,15 +87,14 @@ public class LeakyBucketRateLimiter {
             boolean allowed = result != null && result == 1L;
 
             if (!allowed) {
-                log.warn("Rate limit exceeded for userId={}", userId);
+                log.warn("Rate limit exceeded for userId={}, channel={}", userId, channel);
             }
             return allowed;
         } catch (Exception ex) {
             // Если Redis временно упал, не блокируем доставку критических уведомлений
-            log.error("Error executing Redis rate limitter for userId={}. Allowing notification as fallback",
-                    userId, ex);
+            log.error("Error executing Redis rate limiter for userId={}, channel={}. Allowing notification as fallback",
+                    userId, channel, ex);
             return true;
         }
     }
-
 }

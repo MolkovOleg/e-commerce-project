@@ -19,6 +19,14 @@ public class NotificationTemplateInitializer implements CommandLineRunner {
     @Override
     public void run(String... args) {
         loadTemplateIfMissing(
+                NotificationType.USER_REGISTRATION,
+                NotificationChannel.EMAIL,
+                "Confirm your registration",
+                "Hello! Welcome to E-Commerce. Please confirm your email by clicking the link: " +
+                        "{{confirmationUrl}}"
+        );
+
+        loadTemplateIfMissing(
                 NotificationType.ORDER_CREATED,
                 NotificationChannel.EMAIL,
                 "Order #{{orderId}} has been created!",

@@ -20,6 +20,12 @@
       "doc": "Идентификатор пользователя (UUID)"
     },
     {
+      "name": "userEmail",
+      "type": "string",
+      "default": "",
+      "doc": "Email покупателя для отправки уведомлений"
+    },
+    {
       "name": "oldStatus",
       "type": "string",
       "doc": "Предыдущий статус заказа"
@@ -31,7 +37,10 @@
     },
     {
       "name": "reason",
-      "type": ["null", "string"],
+      "type": [
+        "null",
+        "string"
+      ],
       "default": null,
       "doc": "Причина изменения статуса"
     },

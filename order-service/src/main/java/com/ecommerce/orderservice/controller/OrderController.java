@@ -41,10 +41,11 @@ public class OrderController {
     public ResponseEntity<OrderResponse> createOrder(
             @Parameter(description = "Authenticated user ID injected by API gateway", required = true)
             @RequestHeader("X-User-Id") UUID userId,
+            @RequestHeader(value = "X-User-Email", defaultValue = "") String userEmail,
             @Valid @RequestBody CreateOrderRequest request) {
         return ResponseEntity
                 .status(HttpStatus.CREATED)
-                .body(orderService.createOrder(userId, request));
+                .body(orderService.createOrder(userId, userEmail, request));
     }
 
     @GetMapping("/{orderId}")
