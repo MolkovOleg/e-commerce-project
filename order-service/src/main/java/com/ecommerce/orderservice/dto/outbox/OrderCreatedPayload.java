@@ -12,6 +12,7 @@ public record OrderCreatedPayload(
         UUID eventId,
         UUID orderId,
         UUID userId,
+        String userEmail,
         BigDecimal totalAmount,
         String status,
         List<OrderItemPayload> items,
@@ -22,6 +23,6 @@ public record OrderCreatedPayload(
             String stockId,
             Integer quantity,
             BigDecimal price
-    ){
+    ) {
     }
 }

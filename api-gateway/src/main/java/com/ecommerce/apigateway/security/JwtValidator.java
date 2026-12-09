@@ -36,6 +36,10 @@ public class JwtValidator {
         return extractClaim(token, claims -> claims.get("userId", String.class));
     }
 
+    public String extractEmail(String token) {
+        return extractClaim(token, Claims::getSubject);
+    }
+
     @SuppressWarnings("unchecked")
     public List<String> extractRoles(String token) {
         return extractClaim(token, claims -> claims.get("roles", List.class));

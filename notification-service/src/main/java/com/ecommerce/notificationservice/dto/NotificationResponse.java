@@ -13,6 +13,7 @@ public record NotificationResponse(
         String eventId,
         String userId,
         String orderId,
+        String recipientEmail,
         NotificationType type,
         NotificationChannel channel,
         String subject,

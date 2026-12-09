@@ -22,6 +22,7 @@ allprojects {
 // Получение каталога версий и ссылку на BOM
 val catalog = extensions.getByType<VersionCatalogsExtension>().named("libs")
 val springBootBom = catalog.findLibrary("spring-boot-dependencies").get()
+val testcontainersBom = catalog.findLibrary("testcontainers-bom").get()
 
 subprojects {
     apply(plugin = "java")
@@ -59,7 +60,7 @@ subprojects {
         annotationProcessor("org.projectlombok:lombok")
 
         compileOnly("org.projectlombok:lombok")
-        
+
         testAnnotationProcessor(bom)
         testAnnotationProcessor("org.projectlombok:lombok")
         testCompileOnly("org.projectlombok:lombok")
@@ -83,6 +84,16 @@ subprojects {
         "**/com/ecommerce/common/**"
     )
 
+    fun excludeJacocoDirectories(classDirectories: ConfigurableFileCollection) {
+        classDirectories.setFrom(
+            files(classDirectories.files.map { dir ->
+                project.fileTree(dir) {
+                    exclude(jacocoExclusions)
+                }
+            })
+        )
+    }
+
     tasks.withType<JacocoReport> {
         dependsOn(tasks.withType<Test>())
         reports {
@@ -90,13 +101,36 @@ subprojects {
             html.required.set(true)
         }
         afterEvaluate {
-            classDirectories.setFrom(
-                files(classDirectories.files.map {
-                    project.fileTree(it) {
-                        exclude(jacocoExclusions)
+            excludeJacocoDirectories(classDirectories)
+        }
+    }
+
+    if (project.name != "common-lib") {
+        dependencies {
+            testImplementation(platform(testcontainersBom))
+            testImplementation(catalog.findLibrary("spring-boot-starter-webflux").get())
+            testImplementation(catalog.findLibrary("spring-boot-testcontainers").get())
+            testImplementation(catalog.findLibrary("testcontainers-junit-jupiter").get())
+        }
+
+        tasks.withType<JacocoCoverageVerification> {
+            dependsOn(tasks.withType<Test>())
+            afterEvaluate {
+                excludeJacocoDirectories(classDirectories)
+            }
+            violationRules {
+                rule {
+                    limit {
+                        counter = "INSTRUCTION"
+                        value = "COVEREDRATIO"
+                        minimum = "0.80".toBigDecimal()
                     }
-                })
-            )
+                }
+            }
+        }
+
+        tasks.named("check") {
+            dependsOn(tasks.withType<JacocoCoverageVerification>())
         }
     }
 

@@ -1,0 +1,25 @@
+info:
+  name: ChangeProductStatus
+  type: http
+  seq: 6
+
+http:
+  method: PATCH
+  url: "{{api-gateway}}/api/v1/products/:id/status?status=PUBLISHED"
+  params:
+    - name: id
+      value: "{{productId}}"
+      type: path
+    - name: status
+      value: PUBLISHED
+      type: query
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

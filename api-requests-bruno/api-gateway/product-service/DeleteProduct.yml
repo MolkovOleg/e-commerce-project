@@ -1,0 +1,22 @@
+info:
+  name: DeleteProduct
+  type: http
+  seq: 7
+
+http:
+  method: DELETE
+  url: "{{api-gateway}}/api/v1/products/:id"
+  params:
+    - name: id
+      value: "{{productId}}"
+      type: path
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

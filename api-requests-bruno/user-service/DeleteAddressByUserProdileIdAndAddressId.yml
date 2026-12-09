@@ -6,12 +6,17 @@ info:
 http:
   method: DELETE
   url: "{{user-service}}/api/v1/users/:profileId/addresses/:addressId"
+  headers:
+    - name: X-User-Id
+      value: "{{buyerId}}"
+    - name: X-User-Roles
+      value: ROLE_USER
   params:
     - name: profileId
-      value: c2d96314-ecec-4136-a920-ea0e5bd75a24
+      value: "{{buyerId}}"
       type: path
     - name: addressId
-      value: 3e6748c5-9b67-43da-b92e-6b10dc48daae
+      value: "{{addressId}}"
       type: path
   auth: inherit
 

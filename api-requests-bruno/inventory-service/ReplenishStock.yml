@@ -1,16 +1,21 @@
 info:
   name: ReplenishStock
   type: http
-  seq: 8
+  seq: 2
 
 http:
   method: POST
   url: "{{inventory-service}}/api/v1/inventory/replenish"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-User-Roles
+      value: ROLE_ADMIN
   body:
     type: json
     data: |-
       {
-        "stockId": "SKU-100",
+        "stockId": "{{productId}}",
         "quantity": 100
       }
   auth: inherit

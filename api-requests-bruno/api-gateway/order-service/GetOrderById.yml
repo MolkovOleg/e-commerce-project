@@ -5,14 +5,14 @@ info:
 
 http:
   method: GET
-  url: "{{api-gateway}}/api/v1/orders/:ordersId"
+  url: "{{api-gateway}}/api/v1/orders/:orderId"
   params:
-    - name: ordersId
-      value: 5458d332-302f-488f-9706-a35c757fdf7a
+    - name: orderId
+      value: "{{orderId}}"
       type: path
   auth:
     type: bearer
-    token: eyJhbGciOiJIUzI1NiJ9.eyJyb2xlcyI6WyJST0xFX1VTRVIiXSwidXNlcklkIjoiNDY0NTA5MWUtZjIyNS00Y2U4LTk4MDctOTQ0ZmJjZWMyNzliIiwic3ViIjoib2xlZ0BlY29tbWVyY2UuY29tIiwiaWF0IjoxNzkzNjE5MTc5LCJleHAiOjE3OTM2MjAwNzl9.KjV2zhULyPmNGhFAtXL42MzWv6FAtoAZUg0wUlo0CpE
+    token: "{{buyerToken}}"
 
 settings:
   encodeUrl: true

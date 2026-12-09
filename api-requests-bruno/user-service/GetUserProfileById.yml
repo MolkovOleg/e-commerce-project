@@ -6,9 +6,14 @@ info:
 http:
   method: GET
   url: "{{user-service}}/api/v1/users/:profileId"
+  headers:
+    - name: X-User-Id
+      value: "{{buyerId}}"
+    - name: X-User-Roles
+      value: ROLE_USER
   params:
     - name: profileId
-      value: 1ea4ca87-b6e1-46b7-98cf-9095a839a830
+      value: "{{buyerId}}"
       type: path
   auth: inherit
 

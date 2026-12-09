@@ -1,0 +1,32 @@
+info:
+  name: 19-CheckStockAfterComplete
+  type: http
+  seq: 19
+
+http:
+  method: GET
+  url: "{{api-gateway}}/api/v1/inventory/:stockId"
+  params:
+    - name: stockId
+      value: "{{productId}}"
+      type: path
+  auth:
+    type: bearer
+    token: "{{buyerToken}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Бронь списана после COMPLETED (reservedQuantity == 0)", function() {
+          expect(res.status).to.equal(200);
+          expect(res.body.reservedQuantity).to.equal(0);
+          expect(res.body.availableQuantity).to.equal(res.body.quantity);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

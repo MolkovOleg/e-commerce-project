@@ -28,6 +28,15 @@
       "doc": "Список назначенных ролей (типа ROLE_...)"
     },
     {
+      "name": "confirmationToken",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Токен подтверждения регистрации по email"
+    },
+    {
       "name": "createdAt",
       "type": {
         "type": "long",

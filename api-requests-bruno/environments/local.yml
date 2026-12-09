@@ -1,23 +1,62 @@
 name: local
 variables:
+  - name: api-gateway
+    value: http://127.0.0.1:8082
+    description: "API Gateway (единая точка входа)"
   - name: auth-service
     value: http://127.0.0.1:8081
-    description: ""
-  - name: inventory-service
-    value: http://127.0.0.1:8085
-    description: ""
-  - name: notification-service
-    value: http://127.0.0.1:8087
-    description: ""
-  - name: order-service
-    value: http://127.0.0.1:8086
-    description: ""
-  - name: product-service
-    value: http://127.0.0.1:8084
     description: ""
   - name: user-service
     value: http://127.0.0.1:8083
     description: ""
-  - name: api-gateway
-    value: http://127.0.0.1:8082
+  - name: product-service
+    value: http://127.0.0.1:8084
     description: ""
+  - name: inventory-service
+    value: http://127.0.0.1:8085
+    description: ""
+  - name: order-service
+    value: http://127.0.0.1:8086
+    description: ""
+  - name: notification-service
+    value: http://127.0.0.1:8087
+    description: ""
+  - name: mailpit
+    value: http://127.0.0.1:8025
+    description: "Mailpit Web/API"
+  - name: buyerEmail
+    value: buyer@ecommerce.com
+    description: "Email тестового покупателя"
+  - name: adminEmail
+    value: admin@ecommerce.com
+    description: "Email тестового администратора"
+  - name: password
+    value: strongPassword123
+    description: "Пароль для тестовых аккаунтов"
+  - name: confirmationToken
+    value: ""
+    description: "Токен подтверждения email из Mailpit"
+  - name: buyerId
+    value: ""
+    description: "UUID покупателя"
+  - name: buyerToken
+    value: ""
+    description: "Access JWT покупателя"
+  - name: buyerRefreshToken
+    value: ""
+    description: "Refresh token покупателя"
+  - name: adminId
+    value: ""
+    description: "UUID администратора"
+  - name: adminToken
+    value: ""
+    description: "Access JWT администратора"
+  - name: productId
+    value: ""
+    description: "Mongo ID товара / stockId"
+  - name: orderId
+    value: ""
+    description: "UUID заказа"
+  - name: addressId
+    value: ""
+    description: "UUID адреса доставки"

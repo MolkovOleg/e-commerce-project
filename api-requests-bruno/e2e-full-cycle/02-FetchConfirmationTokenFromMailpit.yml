@@ -1,0 +1,34 @@
+info:
+  name: 02-FetchConfirmationTokenFromMailpit
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{mailpit}}/api/v1/message/latest"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 200 && res.body) {
+          const content = String(res.body.Text || res.body.text || res.body.HTML || res.body.html || "");
+          const match = content.match(/token=([A-Za-z0-9\-]+)/);
+          if (match && match[1]) {
+            bru.setVar("confirmationToken", match[1]);
+          }
+        }
+    - type: tests
+      code: |-
+        test("Письмо с confirmationToken получено в Mailpit", function() {
+          expect(res.status).to.equal(200);
+          expect(bru.getVar("confirmationToken")).to.be.a("string").and.not.empty;
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

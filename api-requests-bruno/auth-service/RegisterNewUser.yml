@@ -13,8 +13,8 @@ http:
     type: json
     data: |-
       {
-          "email": "oleg@ecommerce.com",
-          "password": "strongPassword123"
+        "email": "{{buyerEmail}}",
+        "password": "{{password}}"
       }
   auth: inherit
 

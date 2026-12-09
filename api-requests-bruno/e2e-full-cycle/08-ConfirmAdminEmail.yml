@@ -1,0 +1,28 @@
+info:
+  name: 08-ConfirmAdminEmail
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{api-gateway}}/api/v1/auth/confirm?token={{confirmationToken}}"
+  params:
+    - name: token
+      value: "{{confirmationToken}}"
+      type: query
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Email администратора подтверждён", function() {
+          expect(res.status).to.equal(200);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

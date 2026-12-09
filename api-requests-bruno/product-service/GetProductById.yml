@@ -8,7 +8,7 @@ http:
   url: "{{product-service}}/api/v1/products/:id"
   params:
     - name: id
-      value: 6ac4eaeb002fce7cd544eb8a
+      value: "{{productId}}"
       type: path
   auth: inherit
 

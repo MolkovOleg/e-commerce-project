@@ -32,10 +32,29 @@ spring:
       properties:
         schema.registry.url: ${SCHEMA_REGISTRY_URL:http://127.0.0.1:18081}
 
+  mail:
+    host: ${SPRING_MAIL_HOST:127.0.0.1}
+    port: ${SPRING_MAIL_PORT:1025}
+    username: ${SPRING_MAIL_USERNAME:}
+    password: ${SPRING_MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SPRING_MAIL_SMTP_AUTH:false}
+          starttls:
+            enable: ${SPRING_MAIL_SMTP_STARTTLS:false}
+
+app:
+  base-url: ${APP_BASE_URL:http://127.0.0.1:8082}
+  mail:
+    from: ${APP_MAIL_FROM:noreply@ecommerce.local}
+
 notification:
   rate-limiter:
     capacity: ${NOTIFICATION_RATE_LIMIT_CAPACITY:5}
     leak-rate-per-second: ${NOTIFICATION_RATE_LIMIT_LEAK_RATE:0.1}
+  retry:
+    fixed-delay: ${NOTIFICATION_RETRY_FIXED_DELAY:2000}
 
 management:
   endpoints:

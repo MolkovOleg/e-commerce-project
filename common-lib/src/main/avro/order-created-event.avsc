@@ -20,6 +20,12 @@
       "doc": "Идентификатор пользователя (UUID)"
     },
     {
+      "name": "userEmail",
+      "type": "string",
+      "default": "",
+      "doc": "Email покупателя для отправки уведомлений"
+    },
+    {
       "name": "totalAmount",
       "type": "string",
       "doc": "Итоговая сумма заказа в формате строки (BigDecimal)"
@@ -32,9 +38,18 @@
           "type": "record",
           "name": "OrderItemAvro",
           "fields": [
-            {"name": "stockId", "type": "string"},
-            {"name": "quantity", "type": "int"},
-            {"name": "price", "type": "string"}
+            {
+              "name": "stockId",
+              "type": "string"
+            },
+            {
+              "name": "quantity",
+              "type": "int"
+            },
+            {
+              "name": "price",
+              "type": "string"
+            }
           ]
         },
         "doc": "Список позиций в заказе"

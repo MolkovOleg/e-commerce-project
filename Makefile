@@ -15,6 +15,7 @@ help:
 
 
 dev-up:
+	@test -f .secrets/dev/.env || cp .secrets/dev/.env.example .secrets/dev/.env
 	@echo "Сборка JAR-файлов сервисов через Gradle..."
 	./gradlew bootJar -x test
 	@echo "Запуск всего проекта с ожиданием готовности (healthcheck)..."
@@ -23,6 +24,7 @@ dev-up:
 	docker compose --env-file .secrets/dev/.env ps
 
 dev-infra:
+	@test -f .secrets/dev/.env || cp .secrets/dev/.env.example .secrets/dev/.env
 	@echo "Запуск только инфраструктуру (Postgres, Mongo, Redis, Kafka) с ожиданием готовности..."
 	docker compose --env-file .secrets/dev/.env up -d --wait postgres mongo redis redpanda-kafka redpanda-kafka-console
 	@echo "Инфраструктура готова!"
@@ -62,6 +64,7 @@ k3d-deploy:
     done
 
 inject-secrets:
+	@test -f .secrets/dev/.env || cp .secrets/dev/.env.example .secrets/dev/.env
 	@echo "Внедрение секретов в k3d из .secrets/dev/.env..."
 	kubectl create namespace ecommerce --dry-run=client -o yaml | kubectl apply -f -
 	kubectl create secret generic ecommerce-secrets --from-env-file=.secrets/dev/.env -n ecommerce --dry-run=client -o yaml | kubectl apply -f -

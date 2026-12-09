@@ -5,15 +5,20 @@ info:
 
 http:
   method: POST
-  url: "{{inventory-service}}/api/v1/inventory/replenish"
+  url: "{{api-gateway}}/api/v1/inventory/replenish"
+  headers:
+    - name: Content-Type
+      value: application/json
   body:
     type: json
     data: |-
       {
-        "stockId": "SKU-001",
+        "stockId": "{{productId}}",
         "quantity": 100
       }
-  auth: inherit
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
 
 settings:
   encodeUrl: true

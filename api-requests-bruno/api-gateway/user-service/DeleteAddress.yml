@@ -1,0 +1,25 @@
+info:
+  name: DeleteAddress
+  type: http
+  seq: 5
+
+http:
+  method: DELETE
+  url: "{{api-gateway}}/api/v1/users/:profileId/addresses/:addressId"
+  params:
+    - name: profileId
+      value: "{{buyerId}}"
+      type: path
+    - name: addressId
+      value: "{{addressId}}"
+      type: path
+  auth:
+    type: bearer
+    token: "{{buyerToken}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

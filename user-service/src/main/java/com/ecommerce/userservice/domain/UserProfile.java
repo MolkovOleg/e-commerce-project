@@ -1,5 +1,6 @@
 package com.ecommerce.userservice.domain;
 
+import com.ecommerce.common.security.Role;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -43,10 +44,10 @@ public class UserProfile {
     @Column(nullable = false, unique = true)
     private String email;
 
-    @Column(name = "first_name",  length = 100)
+    @Column(name = "first_name", length = 100)
     private String firstName;
 
-    @Column(name = "last_name",   length = 100)
+    @Column(name = "last_name", length = 100)
     private String lastName;
 
     @Column(length = 100)
@@ -55,7 +56,7 @@ public class UserProfile {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 50)
     @Builder.Default
-    private UserProfileStatus status =  UserProfileStatus.ACTIVE;
+    private UserProfileStatus status = UserProfileStatus.ACTIVE;
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(
@@ -63,8 +64,9 @@ public class UserProfile {
             joinColumns = @JoinColumn(name = "user_id")
     )
     @Column(name = "role", nullable = false, length = 50)
+    @Enumerated(EnumType.STRING)
     @Builder.Default
-    private Set<String> roles = new HashSet<>();
+    private Set<Role> roles = new HashSet<>();
 
     @OneToMany(
             mappedBy = "userProfile",
@@ -76,7 +78,7 @@ public class UserProfile {
     private List<UserAddress> addresses = new ArrayList<>();
 
     @CreationTimestamp
-    @Column(name = "created_at",  nullable = false, updatable = false)
+    @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
     @UpdateTimestamp

@@ -1,5 +1,6 @@
 package com.ecommerce.authservice.config;
 
+import com.ecommerce.authservice.domain.UserStatus;
 import com.ecommerce.authservice.repository.UserRepository;
 import com.ecommerce.authservice.security.JwtAuthFilter;
 import lombok.RequiredArgsConstructor;
@@ -40,6 +41,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // Публичные эндпоинты аутентификации
                         .requestMatchers("/api/v1/auth/**").permitAll()
+                        // Spring Boot error dispatch (иначе ошибки маскируются под 403 Forbidden)
+                        .requestMatchers("/error").permitAll()
                         // Мониторинг и документация
                         .requestMatchers("/actuator/**").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
@@ -76,13 +79,15 @@ public class SecurityConfig {
     @Bean
     public UserDetailsService userDetailsService() {
         return username -> userRepository.findByEmail(username)
-                .map(user -> new User(
-                        user.getEmail(),
-                        user.getPasswordHash(),
-                        user.getRoles().stream()
+                .map(user -> User.builder()
+                        .username(user.getEmail())
+                        .password(user.getPasswordHash())
+                        .disabled(user.getStatus() == UserStatus.PENDING)
+                        .accountLocked(user.getStatus() == UserStatus.BLOCKED)
+                        .authorities(user.getRoles().stream()
                                 .map(role -> new SimpleGrantedAuthority(role.name()))
-                                .toList()
-                ))
+                                .toList())
+                        .build())
                 .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + username));
     }
 

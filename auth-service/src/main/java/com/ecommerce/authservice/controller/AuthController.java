@@ -4,6 +4,7 @@ import com.ecommerce.authservice.dto.AuthResponse;
 import com.ecommerce.authservice.dto.LoginRequest;
 import com.ecommerce.authservice.dto.RefreshTokenRequest;
 import com.ecommerce.authservice.dto.RegisterRequest;
+import com.ecommerce.authservice.dto.RegisterResponse;
 import com.ecommerce.authservice.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -11,9 +12,11 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -26,7 +29,7 @@ public class AuthController {
 
     @PostMapping("/register")
     @Operation(summary = "Register a new user and publish event to Kafka")
-    public ResponseEntity<AuthResponse> register(
+    public ResponseEntity<RegisterResponse> register(
             @Valid @RequestBody RegisterRequest request) {
 
         return ResponseEntity
@@ -52,5 +55,13 @@ public class AuthController {
         return ResponseEntity
                 .status(HttpStatus.OK)
                 .body(authService.refreshToken(request));
+    }
+
+    @GetMapping("/confirm")
+    @Operation(summary = "Confirm user registration by token")
+    public ResponseEntity<Void> confirmRegistration(
+            @RequestParam String token) {
+        authService.confirmRegistration(token);
+        return ResponseEntity.ok().build();
     }
 }

@@ -1,0 +1,45 @@
+info:
+  name: 04-LoginBuyer
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{api-gateway}}/api/v1/auth/login"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "email": "{{buyerEmail}}",
+        "password": "{{password}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 200 && res.body) {
+          if (res.body.accessToken) {
+            bru.setVar("buyerToken", res.body.accessToken);
+          }
+          if (res.body.refreshToken) {
+            bru.setVar("buyerRefreshToken", res.body.refreshToken);
+          }
+        }
+    - type: tests
+      code: |-
+        test("Покупатель успешно вошёл и получил JWT", function() {
+          expect(res.status).to.equal(200);
+          expect(res.body.accessToken).to.be.a("string").and.not.empty;
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

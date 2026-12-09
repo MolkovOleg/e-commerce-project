@@ -1,0 +1,31 @@
+info:
+  name: 16-PayOrder
+  type: http
+  seq: 16
+
+http:
+  method: POST
+  url: "{{api-gateway}}/api/v1/orders/:orderId/pay"
+  params:
+    - name: orderId
+      value: "{{orderId}}"
+      type: path
+  auth:
+    type: bearer
+    token: "{{buyerToken}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Заказ оплачен (PAID)", function() {
+          expect(res.status).to.equal(200);
+          expect(res.body.status).to.equal("PAID");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

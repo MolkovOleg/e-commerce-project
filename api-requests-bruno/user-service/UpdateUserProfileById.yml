@@ -6,9 +6,16 @@ info:
 http:
   method: PUT
   url: "{{user-service}}/api/v1/users/:profileId"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-User-Id
+      value: "{{buyerId}}"
+    - name: X-User-Roles
+      value: ROLE_USER
   params:
     - name: profileId
-      value: c2d96314-ecec-4136-a920-ea0e5bd75a24
+      value: "{{buyerId}}"
       type: path
   body:
     type: json

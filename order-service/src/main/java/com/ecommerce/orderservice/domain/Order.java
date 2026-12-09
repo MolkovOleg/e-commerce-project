@@ -39,14 +39,18 @@ public class Order {
     @Column(name = "user_id", nullable = false, updatable = false)
     private UUID userId;
 
+    @Column(name = "user_email", nullable = false)
+    @Builder.Default
+    private String userEmail = "";
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 50)
     @Builder.Default
-    private OrderStatus status =  OrderStatus.NEW;
+    private OrderStatus status = OrderStatus.NEW;
 
     @Column(name = "total_amount", nullable = false, precision = 12, scale = 2)
     @Builder.Default
-    private BigDecimal totalAmount =  BigDecimal.ZERO;
+    private BigDecimal totalAmount = BigDecimal.ZERO;
 
     @Column(name = "cancel_reason", columnDefinition = "TEXT")
     private String cancelReason;
@@ -58,17 +62,17 @@ public class Order {
             fetch = FetchType.LAZY
     )
     @Builder.Default
-    private List<OrderItem> items =  new ArrayList<>();
+    private List<OrderItem> items = new ArrayList<>();
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
-    private Instant createdAt =  Instant.now();
+    private Instant createdAt = Instant.now();
 
     @UpdateTimestamp
     @Column(name = "updated_at", nullable = false)
     @Builder.Default
-    private Instant updatedAt =  Instant.now();
+    private Instant updatedAt = Instant.now();
 
     public void addItem(OrderItem item) {
         this.items.add(item);

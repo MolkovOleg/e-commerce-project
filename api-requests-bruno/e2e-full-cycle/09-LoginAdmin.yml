@@ -1,0 +1,42 @@
+# Перед запуском этого шага выдайте пользователю admin@ecommerce.com роль ROLE_ADMIN в auth_db:
+# docker exec -i ecommerce-postgres psql -U postgres -d auth_db -c "INSERT INTO users_roles (user_id, role) SELECT id, 'ROLE_ADMIN' FROM users WHERE email = 'admin@ecommerce.com' ON CONFLICT DO NOTHING;"
+info:
+  name: 09-LoginAdmin
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{api-gateway}}/api/v1/auth/login"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "email": "{{adminEmail}}",
+        "password": "{{password}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 200 && res.body && res.body.accessToken) {
+          bru.setVar("adminToken", res.body.accessToken);
+        }
+    - type: tests
+      code: |-
+        test("Администратор успешно вошёл и получил JWT", function() {
+          expect(res.status).to.equal(200);
+          expect(res.body.accessToken).to.be.a("string").and.not.empty;
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

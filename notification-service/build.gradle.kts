@@ -9,6 +9,9 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.springdoc.openapi.starter.webmvc.ui)
 
+    // Email (SMTP / Mailpit)
+    implementation(libs.spring.boot.starter.mail)
+
     // MongoDB
     implementation(libs.spring.boot.starter.data.mongodb)
 
@@ -19,4 +22,6 @@ dependencies {
     testImplementation(libs.spring.boot.testcontainers)
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation(libs.testcontainers.mongodb)
+    testImplementation(libs.testcontainers.redpanda)
+    testImplementation(libs.spring.kafka.test)
 }

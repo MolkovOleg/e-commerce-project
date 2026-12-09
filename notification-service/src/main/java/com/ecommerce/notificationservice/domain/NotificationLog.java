@@ -7,17 +7,14 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
-import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
 
 @Document(collection = "notification_logs")
-@CompoundIndexes({
-        @CompoundIndex(name = "user_created_idx", def = "{'userId': 1, 'createdAt': -1}"),
-        @CompoundIndex(name = "event_channel_unique_idx", def = "{'eventId': 1, 'channel': -1}", unique = true)
-})
+@CompoundIndex(name = "user_created_idx", def = "{'userId': 1, 'createdAt': -1}")
+@CompoundIndex(name = "event_channel_unique_idx", def = "{'eventId': 1, 'channel': -1}", unique = true)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -36,6 +33,8 @@ public class NotificationLog {
 
     private String orderId;
 
+    private String recipientEmail;
+
     private NotificationType type;
 
     private NotificationChannel channel;
@@ -44,11 +43,15 @@ public class NotificationLog {
 
     private String body;
 
+    @Indexed(name = "status_idx")
     private NotificationStatus status;
 
     private String errorMessage;
 
+    @Builder.Default
+    private int retryCount = 0;
+
     @Indexed(name = "created_at_ttl_idx", expireAfterSeconds = THIRTY_DAYS_IN_SECONDS)
     @Builder.Default
-    private Instant createdAt =  Instant.now();
+    private Instant createdAt = Instant.now();
 }

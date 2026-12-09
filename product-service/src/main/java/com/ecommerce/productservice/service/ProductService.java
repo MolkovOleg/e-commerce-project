@@ -12,11 +12,17 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.TextCriteria;
+import org.springframework.data.support.PageableExecutionUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.NoSuchElementException;
 
 @Slf4j
@@ -25,6 +31,7 @@ import java.util.NoSuchElementException;
 public class ProductService {
 
     private final ProductRepository productRepository;
+    private final MongoTemplate mongoTemplate;
 
     public ProductResponse createProduct(ProductCreateRequest request) {
         Product product = Product.builder()
@@ -47,10 +54,15 @@ public class ProductService {
 
     /**
      * Получение карточки товара + кэширование (Cache-Aside)
+     * Публично отдаются товары только в статусе PUBLISHED
      */
     @Cacheable(value = "products", key = "#id")
     public ProductResponse getProductById(String id) {
         Product product = findProductByIdOrThrow(id);
+        if (product.getStatus() != ProductStatus.PUBLISHED) {
+            log.warn("Product with id={} is not published (status={})", id, product.getStatus());
+            throw new NoSuchElementException("Product with id=" + id + " not found");
+        }
         log.info("Fetching product from MongoDB with id={}", id);
         return mapToProductResponse(product);
     }
@@ -103,7 +115,8 @@ public class ProductService {
     }
 
     /**
-     *  Публичная витрина каталогов с фильтрацией и пагинацией
+     * Публичная витрина каталогов с независимой фильтрацией и пагинацией.
+     * Используем MongoTemplate для реализации динамической фильтрации с использованием критериев
      */
     public Page<ProductResponse> getPublicCatalog(
             String category,
@@ -111,16 +124,30 @@ public class ProductService {
             BigDecimal maxPrice,
             Pageable pageable
     ) {
-        Page<Product> products;
-        if (category != null && minPrice != null && maxPrice != null) {
-            products = productRepository.findByStatusAndCategoryAndPriceBetween(
-                    ProductStatus.PUBLISHED, category, minPrice, maxPrice, pageable
-            );
-        } else {
-            products = productRepository.findByStatus(ProductStatus.PUBLISHED, pageable);
+        Criteria criteria = Criteria.where("status").is(ProductStatus.PUBLISHED);
+
+        if (StringUtils.hasText(category)) {
+            criteria = criteria.and("category").is(category);
         }
 
-        return products.map(this::mapToProductResponse);
+        if (minPrice != null && maxPrice != null) {
+            if (minPrice.compareTo(maxPrice) > 0) {
+                throw new IllegalArgumentException("minPrice cannot be greater than maxPrice");
+            }
+            criteria = criteria.and("price").gte(minPrice).lte(maxPrice);
+
+        } else if (minPrice != null) {
+            criteria = criteria.and("price").gte(minPrice);
+        } else if (maxPrice != null) {
+            criteria = criteria.and("price").lte(maxPrice);
+        }
+
+        Query query = new Query(criteria).with(pageable);
+        List<Product> content = mongoTemplate.find(query, Product.class);
+        long total = mongoTemplate.count(Query.of(query).limit(-1).skip(-1), Product.class);
+
+        return PageableExecutionUtils.getPage(content, pageable, () -> total)
+                .map(this::mapToProductResponse);
     }
 
     /**
@@ -128,7 +155,7 @@ public class ProductService {
      */
     public Page<ProductResponse> searchProductsByText(String text, Pageable pageable) {
         TextCriteria criteria = TextCriteria.forDefaultLanguage().matching(text);
-        return productRepository.findAllBy(criteria, pageable)
+        return productRepository.findAllByStatus(ProductStatus.PUBLISHED, criteria, pageable)
                 .map(this::mapToProductResponse);
     }
 

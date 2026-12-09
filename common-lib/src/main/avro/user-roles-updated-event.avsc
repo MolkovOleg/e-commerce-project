@@ -1,0 +1,34 @@
+{
+  "type": "record",
+  "name": "UserRolesUpdatedEvent",
+  "namespace": "com.ecommerce.common.event",
+  "doc": "Событие изменения ролей пользователя в user-service для синхронизации с auth-service",
+  "fields": [
+    {
+      "name": "eventId",
+      "type": "string",
+      "doc": "Уникальный ID события (UUID)"
+    },
+    {
+      "name": "userId",
+      "type": "string",
+      "doc": "Идентификатор пользователя (UUID)"
+    },
+    {
+      "name": "roles",
+      "type": {
+        "type": "array",
+        "items": "string"
+      },
+      "doc": "Новый список ролей пользователя"
+    },
+    {
+      "name": "updatedAt",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      },
+      "doc": "Временная метка обновления (миллисекунды)"
+    }
+  ]
+}

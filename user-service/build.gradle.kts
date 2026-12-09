@@ -13,4 +13,8 @@ dependencies {
 
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.springdoc.openapi.starter.webmvc.ui)
+
+    testImplementation(libs.testcontainers.postgresql)
+    testImplementation(libs.testcontainers.redpanda)
+    testImplementation(libs.spring.kafka.test)
 }

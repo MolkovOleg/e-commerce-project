@@ -1,5 +1,7 @@
 package com.ecommerce.orderservice.controller;
 
+import com.ecommerce.common.security.Role;
+import com.ecommerce.common.security.RoleChecker;
 import com.ecommerce.orderservice.dto.CreateOrderRequest;
 import com.ecommerce.orderservice.dto.OrderResponse;
 import com.ecommerce.orderservice.service.OrderService;
@@ -39,10 +41,11 @@ public class OrderController {
     public ResponseEntity<OrderResponse> createOrder(
             @Parameter(description = "Authenticated user ID injected by API gateway", required = true)
             @RequestHeader("X-User-Id") UUID userId,
+            @RequestHeader(value = "X-User-Email", defaultValue = "") String userEmail,
             @Valid @RequestBody CreateOrderRequest request) {
         return ResponseEntity
                 .status(HttpStatus.CREATED)
-                .body(orderService.createOrder(userId, request));
+                .body(orderService.createOrder(userId, userEmail, request));
     }
 
     @GetMapping("/{orderId}")
@@ -69,5 +72,31 @@ public class OrderController {
             @RequestHeader("X-User-Id") UUID userId,
             @RequestParam(required = false) String reason) {
         return ResponseEntity.ok(orderService.cancelOrder(orderId, userId, reason));
+    }
+
+    @PostMapping("/{orderId}/pay")
+    @Operation(summary = "Pay for a reserved order (Owner)")
+    public ResponseEntity<OrderResponse> payOrder(
+            @PathVariable UUID orderId,
+            @RequestHeader("X-User-Id") UUID userId) {
+        return ResponseEntity.ok(orderService.payOrder(orderId, userId));
+    }
+
+    @PostMapping("/{orderId}/ship")
+    @Operation(summary = "Mark paid order as shipped (Managers / Admins)")
+    public ResponseEntity<OrderResponse> shipOrder(
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String rolesHeader,
+            @PathVariable UUID orderId) {
+        RoleChecker.requireAnyRole(rolesHeader, Role.ROLE_MANAGER, Role.ROLE_ADMIN);
+        return ResponseEntity.ok(orderService.shipOrder(orderId));
+    }
+
+    @PostMapping("/{orderId}/complete")
+    @Operation(summary = "Complete shipped order and commit reserved stock (Managers / Admins)")
+    public ResponseEntity<OrderResponse> completeOrder(
+            @RequestHeader(value = "X-User-Roles", defaultValue = "") String rolesHeader,
+            @PathVariable UUID orderId) {
+        RoleChecker.requireAnyRole(rolesHeader, Role.ROLE_MANAGER, Role.ROLE_ADMIN);
+        return ResponseEntity.ok(orderService.completeOrder(orderId));
     }
 }

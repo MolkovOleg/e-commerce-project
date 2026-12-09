@@ -20,6 +20,8 @@ dependencies {
     testImplementation(libs.spring.boot.testcontainers)
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation(libs.testcontainers.postgresql)
-
+    testImplementation(libs.testcontainers.redpanda)
+    testImplementation(libs.spring.kafka.test)
+    testImplementation(libs.mockwebserver)
     testImplementation(libs.spring.boot.starter.test)
 }

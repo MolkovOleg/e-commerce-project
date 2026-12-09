@@ -1,0 +1,38 @@
+info:
+  name: 10-CheckRbacBuyerForbidden
+  type: http
+  seq: 10
+
+http:
+  method: POST
+  url: "{{api-gateway}}/api/v1/products"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Unauthorized Product",
+        "description": "Покупатель не должен иметь права создавать товары",
+        "category": "LAPTOPS",
+        "price": 1000.00
+      }
+  auth:
+    type: bearer
+    token: "{{buyerToken}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Обычный покупатель получает 403 Forbidden при создании товара", function() {
+          expect(res.status).to.equal(403);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

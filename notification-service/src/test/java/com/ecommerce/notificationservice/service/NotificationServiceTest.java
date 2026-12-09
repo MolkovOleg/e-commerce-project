@@ -2,6 +2,7 @@ package com.ecommerce.notificationservice.service;
 
 import com.ecommerce.common.event.OrderCreatedEvent;
 import com.ecommerce.common.event.OrderStatusChangedEvent;
+import com.ecommerce.common.event.UserCreatedEvent;
 import com.ecommerce.notificationservice.domain.NotificationChannel;
 import com.ecommerce.notificationservice.domain.NotificationLog;
 import com.ecommerce.notificationservice.domain.NotificationStatus;
@@ -22,6 +23,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.mail.MailSendException;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
 
 import java.time.Instant;
 import java.util.Collections;
@@ -30,9 +34,12 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -47,6 +54,9 @@ class NotificationServiceTest {
     @Mock
     private LeakyBucketRateLimiter rateLimiter;
 
+    @Mock
+    private JavaMailSender mailSender;
+
     @InjectMocks
     private NotificationService notificationService;
 
@@ -57,6 +67,7 @@ class NotificationServiceTest {
                 .setEventId("event-100")
                 .setOrderId("order-100")
                 .setUserId("user-100")
+                .setUserEmail("buyer@example.com")
                 .setTotalAmount("1500.00")
                 .setItems(Collections.emptyList())
                 .setStatus("RESERVED")
@@ -81,7 +92,7 @@ class NotificationServiceTest {
                 .thenReturn(List.of(emailTemplate, smsTemplate));
         when(logRepository.existsByEventIdAndChannel(anyString(), any(NotificationChannel.class)))
                 .thenReturn(false);
-        when(rateLimiter.tryAcquire("user-100")).thenReturn(true);
+        when(rateLimiter.tryAcquire(eq("user-100"), any(NotificationChannel.class))).thenReturn(true);
 
         notificationService.processOrderCreated(event);
 
@@ -92,16 +103,22 @@ class NotificationServiceTest {
         assertThat(savedLogs).hasSize(2);
 
         NotificationLog emailLog = savedLogs.getFirst();
+        assertThat(emailLog.getRecipientEmail()).isEqualTo("buyer@example.com");
         assertThat(emailLog.getChannel()).isEqualTo(NotificationChannel.EMAIL);
         assertThat(emailLog.getStatus()).isEqualTo(NotificationStatus.SENT);
         assertThat(emailLog.getSubject()).isEqualTo("Order #order-100");
         assertThat(emailLog.getBody()).isEqualTo("Total: 1500.00, status: RESERVED");
 
         NotificationLog smsLog = savedLogs.get(1);
+        assertThat(smsLog.getRecipientEmail()).isNull();
         assertThat(smsLog.getChannel()).isEqualTo(NotificationChannel.SMS);
         assertThat(smsLog.getSubject()).isNull();
         assertThat(smsLog.getBody()).isEqualTo("SMS order #order-100");
 
+        ArgumentCaptor<SimpleMailMessage> mailCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender).send(mailCaptor.capture());
+        assertThat(mailCaptor.getValue().getTo()).containsExactly("buyer@example.com");
+        assertThat(mailCaptor.getValue().getSubject()).isEqualTo("Order #order-100");
     }
 
     @Test
@@ -131,8 +148,9 @@ class NotificationServiceTest {
 
         notificationService.processOrderCreated(event);
 
-        verify(rateLimiter, never()).tryAcquire(anyString());
+        verify(rateLimiter, never()).tryAcquire(anyString(), any(NotificationChannel.class));
         verify(logRepository, never()).save(any(NotificationLog.class));
+        verifyNoInteractions(mailSender);
     }
 
     @Test
@@ -142,6 +160,7 @@ class NotificationServiceTest {
                 .setEventId("event-spam")
                 .setOrderId("order-200")
                 .setUserId("user-300")
+                .setUserEmail("buyer@example.com")
                 .setTotalAmount("500.00")
                 .setItems(Collections.emptyList())
                 .setStatus("RESERVED")
@@ -159,7 +178,7 @@ class NotificationServiceTest {
                 .thenReturn(List.of(emailTemplate));
         when(logRepository.existsByEventIdAndChannel(anyString(), any(NotificationChannel.class)))
                 .thenReturn(false);
-        when(rateLimiter.tryAcquire("user-300")).thenReturn(false);
+        when(rateLimiter.tryAcquire("user-300", NotificationChannel.EMAIL)).thenReturn(false);
 
         notificationService.processOrderCreated(event);
 
@@ -167,11 +186,13 @@ class NotificationServiceTest {
         verify(logRepository).save(logCaptor.capture());
 
         NotificationLog savedLog = logCaptor.getValue();
+        assertThat(savedLog.getRecipientEmail()).isEqualTo("buyer@example.com");
         assertThat(savedLog.getChannel()).isEqualTo(NotificationChannel.EMAIL);
         assertThat(savedLog.getStatus()).isEqualTo(NotificationStatus.RATE_LIMITED);
         assertThat(savedLog.getErrorMessage()).isEqualTo("Rate limit exceeded");
-        assertThat(savedLog.getSubject()).isNull();
-        assertThat(savedLog.getBody()).isNull();
+        assertThat(savedLog.getSubject()).isEqualTo("Order #order-200");
+        assertThat(savedLog.getBody()).isEqualTo("Body");
+        verifyNoInteractions(mailSender);
     }
 
     @Test
@@ -181,6 +202,7 @@ class NotificationServiceTest {
                 .setEventId("event-status-1")
                 .setOrderId("order-500")
                 .setUserId("user-300")
+                .setUserEmail("buyer@example.com")
                 .setOldStatus("RESERVED")
                 .setNewStatus("CANCELLED")
                 .setReason(null)
@@ -198,7 +220,7 @@ class NotificationServiceTest {
                 .thenReturn(List.of(emailTemplate));
         when(logRepository.existsByEventIdAndChannel("event-status-1", NotificationChannel.EMAIL))
                 .thenReturn(false);
-        when(rateLimiter.tryAcquire("user-300")).thenReturn(true);
+        when(rateLimiter.tryAcquire("user-300", NotificationChannel.EMAIL)).thenReturn(true);
 
         notificationService.processOrderStatusChanged(event);
 
@@ -208,6 +230,7 @@ class NotificationServiceTest {
         NotificationLog savedLog = logCaptor.getValue();
         assertThat(savedLog.getStatus()).isEqualTo(NotificationStatus.SENT);
         assertThat(savedLog.getBody()).isEqualTo("Changed RESERVED -> CANCELLED. Reason: Not specified");
+        verify(mailSender).send(any(SimpleMailMessage.class));
     }
 
     @Test
@@ -232,6 +255,175 @@ class NotificationServiceTest {
         assertThat(result.getTotalPages()).isEqualTo(1);
         assertThat(result.getContent().getFirst().id()).isEqualTo("log-1");
         assertThat(result.getContent().getFirst().status()).isEqualTo(NotificationStatus.SENT);
+    }
+
+    @Test
+    @DisplayName("Регистрация пользователя: отправка письма со ссылкой подтверждения и запись SENT")
+    void processUserCreatedShouldSendConfirmationEmailWithVerificationUrl() {
+        UserCreatedEvent event = UserCreatedEvent.newBuilder()
+                .setEventId("reg-event-1")
+                .setUserId("user-reg-1")
+                .setEmail("newuser@example.com")
+                .setRoles(List.of("ROLE_USER"))
+                .setConfirmationToken("token-abc-123")
+                .setCreatedAt(Instant.now())
+                .build();
+
+        NotificationTemplate template = NotificationTemplate.builder()
+                .type(NotificationType.USER_REGISTRATION)
+                .channel(NotificationChannel.EMAIL)
+                .subjectTemplate("Confirm your registration")
+                .bodyTemplate("Verify: {{confirmationUrl}}")
+                .build();
+
+        when(templateRepository.findAllByTypeAndActiveTrue(NotificationType.USER_REGISTRATION))
+                .thenReturn(List.of(template));
+        when(logRepository.existsByEventIdAndChannel("reg-event-1", NotificationChannel.EMAIL))
+                .thenReturn(false);
+        when(rateLimiter.tryAcquire("user-reg-1", NotificationChannel.EMAIL)).thenReturn(true);
+
+        notificationService.processUserCreated(event);
+
+        ArgumentCaptor<SimpleMailMessage> mailCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender).send(mailCaptor.capture());
+        SimpleMailMessage sentMail = mailCaptor.getValue();
+        assertThat(sentMail.getTo()).containsExactly("newuser@example.com");
+        assertThat(sentMail.getText()).contains("http://127.0.0.1:8082/api/v1/auth/confirm?token=token-abc-123");
+
+        ArgumentCaptor<NotificationLog> logCaptor = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logRepository).save(logCaptor.capture());
+        NotificationLog savedLog = logCaptor.getValue();
+        assertThat(savedLog.getType()).isEqualTo(NotificationType.USER_REGISTRATION);
+        assertThat(savedLog.getStatus()).isEqualTo(NotificationStatus.SENT);
+        assertThat(savedLog.getRecipientEmail()).isEqualTo("newuser@example.com");
+    }
+
+    @Test
+    @DisplayName("Регистрация без confirmationToken: пропуск отправки письма")
+    void processUserCreatedShouldSkipWhenConfirmationTokenMissing() {
+        UserCreatedEvent event = UserCreatedEvent.newBuilder()
+                .setEventId("reg-event-2")
+                .setUserId("user-reg-2")
+                .setEmail("newuser@example.com")
+                .setRoles(List.of("ROLE_USER"))
+                .setConfirmationToken(null)
+                .setCreatedAt(Instant.now())
+                .build();
+
+        notificationService.processUserCreated(event);
+
+        verifyNoInteractions(templateRepository, rateLimiter, logRepository, mailSender);
+    }
+
+    @Test
+    @DisplayName("Доотправка RATE_LIMITED: отправляет письмо, сбрасывает errorMessage и ставит SENT")
+    void retryLimitedNotificationsShouldResendAndMarkSentWhenBucketAllows() {
+        NotificationLog deferredLog = NotificationLog.builder()
+                .id("log-deferred-1")
+                .eventId("event-1")
+                .userId("user-1")
+                .recipientEmail("buyer@example.com")
+                .type(NotificationType.ORDER_CREATED)
+                .channel(NotificationChannel.EMAIL)
+                .subject("Order #1")
+                .body("Body text")
+                .status(NotificationStatus.RATE_LIMITED)
+                .errorMessage("Rate limit exceeded")
+                .build();
+
+        when(logRepository.findTop50ByStatusOrderByCreatedAtAsc(NotificationStatus.RATE_LIMITED))
+                .thenReturn(List.of(deferredLog));
+        when(rateLimiter.tryAcquire("user-1", NotificationChannel.EMAIL))
+                .thenReturn(true);
+
+        int sent = notificationService.retryLimitedNotifications();
+
+        assertThat(sent).isEqualTo(1);
+        verify(mailSender).send(any(SimpleMailMessage.class));
+        assertThat(deferredLog.getStatus()).isEqualTo(NotificationStatus.SENT);
+        assertThat(deferredLog.getErrorMessage()).isNull();
+        verify(logRepository).save(deferredLog);
+    }
+
+    @Test
+    @DisplayName("Доотправка: кэширует отклонённый канал в рамках одного тика без лишних запросов в Redis")
+    void retryLimitedNotificationsShouldSkipRemainingLogsForThrottledChannelInSameTick() {
+        NotificationLog log1 = NotificationLog.builder()
+                .id("log-1")
+                .eventId("event-1")
+                .userId("user-1")
+                .recipientEmail("buyer@example.com")
+                .channel(NotificationChannel.EMAIL)
+                .subject("Subj 1")
+                .body("Body 1")
+                .status(NotificationStatus.RATE_LIMITED)
+                .build();
+
+        NotificationLog log2 = NotificationLog.builder()
+                .id("log-2")
+                .eventId("event-2")
+                .userId("user-1")
+                .recipientEmail("buyer@example.com")
+                .channel(NotificationChannel.EMAIL)
+                .subject("Subj 2")
+                .body("Body 2")
+                .status(NotificationStatus.RATE_LIMITED)
+                .build();
+
+        when(logRepository.findTop50ByStatusOrderByCreatedAtAsc(NotificationStatus.RATE_LIMITED))
+                .thenReturn(List.of(log1, log2));
+        when(rateLimiter.tryAcquire("user-1", NotificationChannel.EMAIL)).thenReturn(false);
+
+        int sent = notificationService.retryLimitedNotifications();
+
+        assertThat(sent).isZero();
+        verify(rateLimiter, times(1)).tryAcquire("user-1", NotificationChannel.EMAIL);
+        verifyNoInteractions(mailSender);
+        verify(logRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Доотправка при ошибке SMTP: инкрементирует retryCount и ставит FAILED на 5-й попытке")
+    void retryLimitedNotificationsShouldIncrementRetryCountAndMarkFailedAfterMaxAttempts() {
+        NotificationLog firstFailLog = NotificationLog.builder()
+                .id("log-1")
+                .eventId("event-1")
+                .userId("user-1")
+                .recipientEmail("buyer@example.com")
+                .channel(NotificationChannel.EMAIL)
+                .subject("Subj 1")
+                .body("Body 1")
+                .status(NotificationStatus.RATE_LIMITED)
+                .retryCount(0)
+                .build();
+
+        NotificationLog fifthFailLog = NotificationLog.builder()
+                .id("log-2")
+                .eventId("event-2")
+                .userId("user-2")
+                .recipientEmail("buyer2@example.com")
+                .channel(NotificationChannel.EMAIL)
+                .subject("Subj 2")
+                .body("Body 2")
+                .status(NotificationStatus.RATE_LIMITED)
+                .retryCount(4)
+                .build();
+
+        when(logRepository.findTop50ByStatusOrderByCreatedAtAsc(NotificationStatus.RATE_LIMITED))
+                .thenReturn(List.of(firstFailLog, fifthFailLog));
+        when(rateLimiter.tryAcquire(anyString(), eq(NotificationChannel.EMAIL))).thenReturn(true);
+        doThrow(new MailSendException("SMTP unavailable"))
+                .when(mailSender).send(any(SimpleMailMessage.class));
+
+        int sent = notificationService.retryLimitedNotifications();
+
+        assertThat(sent).isZero();
+        assertThat(firstFailLog.getRetryCount()).isEqualTo(1);
+        assertThat(firstFailLog.getStatus()).isEqualTo(NotificationStatus.RATE_LIMITED);
+
+        assertThat(fifthFailLog.getRetryCount()).isEqualTo(5);
+        assertThat(fifthFailLog.getStatus()).isEqualTo(NotificationStatus.FAILED);
+        verify(logRepository, times(2)).save(any(NotificationLog.class));
     }
 }
 
