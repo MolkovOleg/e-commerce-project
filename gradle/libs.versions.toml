@@ -59,6 +59,7 @@ kafka-avro-serializer = { module = "io.confluent:kafka-avro-serializer", version
 
 # Spring Kafka
 spring-kafka = { module = "org.springframework.kafka:spring-kafka" }
+spring-kafka-test = { module = "org.springframework.kafka:spring-kafka-test" }
 
 # Apache Avro
 avro = { module = "org.apache.avro:avro", version.ref = "avro" }
@@ -72,16 +73,20 @@ springdoc-openapi-starter-webmvc-ui = { module = "org.springdoc:springdoc-openap
 
 # Spring Boot Starters
 spring-boot-starter-web = { module = "org.springframework.boot:spring-boot-starter-web" }
+spring-boot-starter-webflux = { module = "org.springframework.boot:spring-boot-starter-webflux" }
 spring-boot-starter-actuator = { module = "org.springframework.boot:spring-boot-starter-actuator" }
 spring-boot-starter-validation = { module = "org.springframework.boot:spring-boot-starter-validation" }
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
 spring-boot-starter-mail = { module = "org.springframework.boot:spring-boot-starter-mail" }
 
-# Testcontainers
+
+# Testcontainers & Test HTTP/Mocking
 spring-boot-testcontainers = { module = "org.springframework.boot:spring-boot-testcontainers" }
 testcontainers-junit-jupiter = { module = "org.testcontainers:junit-jupiter" }
 testcontainers-postgresql = { module = "org.testcontainers:postgresql" }
 testcontainers-mongodb = { module = "org.testcontainers:mongodb" }
+testcontainers-redpanda = { module = "org.testcontainers:redpanda" }
+mockwebserver = { module = "com.squareup.okhttp3:mockwebserver" }
 
 [plugins]
 spring-boot = { id = "org.springframework.boot", version.ref = "springBoot" }

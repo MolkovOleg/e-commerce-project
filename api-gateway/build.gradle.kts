@@ -12,4 +12,6 @@ dependencies {
     implementation(libs.jjwt.jackson)
 
     implementation(libs.spring.boot.starter.data.redis.reactive)
+
+    testImplementation(libs.mockwebserver)
 }

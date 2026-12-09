@@ -1,17 +1,8 @@
 package com.ecommerce.userservice.controller;
 
-import com.ecommerce.common.security.Role;
-import com.ecommerce.common.security.RoleChecker;
-import com.ecommerce.userservice.dto.AddressRequest;
-import com.ecommerce.userservice.dto.AddressResponse;
-import com.ecommerce.userservice.dto.UpdateRolesRequest;
-import com.ecommerce.userservice.dto.UpdateUserProfileRequest;
-import com.ecommerce.userservice.dto.UserProfileResponse;
-import com.ecommerce.userservice.service.UserService;
-import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
+import java.util.List;
+import java.util.UUID;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -25,18 +16,29 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
-import java.util.UUID;
+import com.ecommerce.common.security.Role;
+import com.ecommerce.common.security.RoleChecker;
+import com.ecommerce.userservice.dto.AddressRequest;
+import com.ecommerce.userservice.dto.AddressResponse;
+import com.ecommerce.userservice.dto.UpdateRolesRequest;
+import com.ecommerce.userservice.dto.UpdateUserProfileRequest;
+import com.ecommerce.userservice.dto.UserProfileResponse;
+import com.ecommerce.userservice.service.UserService;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/api/v1/users")
+@RequestMapping("/api/v1/users/{profileId}")
 @RequiredArgsConstructor
 @Tag(name = "User Profile Controller", description = "Endpoints for managing user profiles, deliver addresses and roles")
 public class UserController {
 
     private final UserService userService;
 
-    @GetMapping("/{profileId}")
+    @GetMapping
     @Operation(summary = "Get user profile by ID (UUID)")
     public ResponseEntity<UserProfileResponse> getUserProfile(
             @RequestHeader(value = "X-User-Id", required = false) UUID currentUserId,
@@ -47,7 +49,7 @@ public class UserController {
         return ResponseEntity.ok(userService.getProfile(profileId));
     }
 
-    @PutMapping("/{profileId}")
+    @PutMapping
     @Operation(summary = "Update user profile details (first name, last name, phone)")
     public ResponseEntity<UserProfileResponse> updateUserProfile(
             @RequestHeader(value = "X-User-Id", required = false) UUID currentUserId,
@@ -59,7 +61,7 @@ public class UserController {
         return ResponseEntity.ok(userService.updateProfile(profileId, request));
     }
 
-    @GetMapping("/{profileId}/addresses")
+    @GetMapping("/addresses")
     @Operation(summary = "Get all delivery addresses for a user")
     public ResponseEntity<List<AddressResponse>> getAddresses(
             @RequestHeader(value = "X-User-Id", required = false) UUID currentUserId,
@@ -70,7 +72,7 @@ public class UserController {
         return ResponseEntity.ok(userService.getAddresses(profileId));
     }
 
-    @PostMapping("/{profileId}/addresses")
+    @PostMapping("/addresses")
     @Operation(summary = "Add a new delivery address")
     public ResponseEntity<AddressResponse> addAddress(
             @RequestHeader(value = "X-User-Id", required = false) UUID currentUserId,
@@ -84,7 +86,7 @@ public class UserController {
                 .body(userService.addAddress(profileId, request));
     }
 
-    @DeleteMapping("/{profileId}/addresses/{addressId}")
+    @DeleteMapping("/addresses/{addressId}")
     @Operation(summary = "Delete delivery address")
     public ResponseEntity<Void> deleteAddress(
             @RequestHeader(value = "X-User-Id", required = false) UUID currentUserId,
@@ -97,7 +99,7 @@ public class UserController {
         return ResponseEntity.noContent().build();
     }
 
-    @PatchMapping("/{profileId}/roles")
+    @PatchMapping("/roles")
     @Operation(summary = "Update roles for user profile")
     public ResponseEntity<UserProfileResponse> updateRoles(
             @RequestHeader(value = "X-User-Roles", defaultValue = "") String rolesHeader,

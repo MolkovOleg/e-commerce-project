@@ -12,4 +12,6 @@ dependencies {
 
     implementation(libs.spring.boot.starter.data.redis)
     implementation(libs.spring.boot.starter.cache)
+
+    testImplementation(libs.testcontainers.mongodb)
 }

@@ -22,4 +22,6 @@ dependencies {
     testImplementation(libs.spring.boot.testcontainers)
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation(libs.testcontainers.mongodb)
+    testImplementation(libs.testcontainers.redpanda)
+    testImplementation(libs.spring.kafka.test)
 }

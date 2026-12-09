@@ -27,11 +27,8 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Verify Code Style (Checkstyle)
-        run: ./gradlew checkstyleMain
-
-      - name: Run Unit Tests & JaCoCo Coverage
-        run: ./gradlew jacocoTestReport
+      - name: Verify Code Style, Tests & JaCoCo Coverage (>= 80%)
+        run: ./gradlew check jacocoTestReport jacocoTestCoverageVerification
 
       - name: Build Application JARs
         run: ./gradlew bootJar -x test

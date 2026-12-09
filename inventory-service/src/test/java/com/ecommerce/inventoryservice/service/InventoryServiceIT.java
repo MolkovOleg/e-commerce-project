@@ -51,6 +51,69 @@ class InventoryServiceIT {
     }
 
     @Test
+    @DisplayName("Concurrency: 40 потоков replenish (+1) + 40 потоков reserve (1) без Lost Updates -> 1040 / 40 / 1000")
+    void concurrentMixedReplenishAndReserveShouldPreventLostUpdates() throws InterruptedException {
+        String stockId = "SKU-MIXED";
+        inventoryService.replenishStock(new ReplenishStockRequest(stockId, 1000));
+
+        int pairsCount = 40;
+        int totalThreads = pairsCount * 2;
+
+        ExecutorService executor = Executors.newFixedThreadPool(totalThreads);
+        CountDownLatch readyLatch = new CountDownLatch(totalThreads);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch finishLatch = new CountDownLatch(totalThreads);
+
+        AtomicInteger replenished = new AtomicInteger(0);
+        AtomicInteger reserved = new AtomicInteger(0);
+        AtomicInteger errors = new AtomicInteger(0);
+
+        for (int i = 0; i < totalThreads; i++) {
+            final boolean isReplenish = (i % 2 == 0);
+            executor.submit(() -> {
+                readyLatch.countDown();
+                try {
+                    startLatch.await();
+                    if (isReplenish) {
+                        inventoryService.replenishStock(new ReplenishStockRequest(stockId, 1));
+                        replenished.incrementAndGet();
+                    } else {
+                        StockItem item = StockItem.newBuilder()
+                                .setStockId(stockId)
+                                .setQuantity(1)
+                                .build();
+                        if (inventoryService.reserveStock(UUID.randomUUID().toString(), List.of(item))) {
+                            reserved.incrementAndGet();
+                        }
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } catch (Exception ex) {
+                    errors.incrementAndGet();
+                } finally {
+                    finishLatch.countDown();
+                }
+            });
+        }
+
+        // Ждем готовности всех 80 потоков и запускаем их одновременно на одну строку товара
+        assertThat(readyLatch.await(10, TimeUnit.SECONDS)).isTrue();
+        startLatch.countDown();
+        assertThat(finishLatch.await(10, TimeUnit.SECONDS)).isTrue();
+        executor.shutdown();
+
+        assertThat(errors.get()).isZero();
+        assertThat(replenished.get()).isEqualTo(pairsCount);
+        assertThat(reserved.get()).isEqualTo(pairsCount);
+
+        InventoryResponse finalStock = inventoryService.getStock(stockId);
+        assertThat(finalStock.quantity()).isEqualTo(1040);
+        assertThat(finalStock.reservedQuantity()).isEqualTo(40);
+        assertThat(finalStock.availableQuantity()).isEqualTo(1000);
+        assertThat(stockReservationRepository.count()).isEqualTo(40);
+    }
+
+    @Test
     @DisplayName("Concurrency: 10 параллельных потоков резервиурет по 2 шт. из 10 - ровно 5 успещных благодаря SELECT FOR UPDATE")
     void concurrentReserveStockShouldPreventOversellingWithPessimisticLock() throws InterruptedException {
         String stockId = "SKU-CONCURRENT-1";
