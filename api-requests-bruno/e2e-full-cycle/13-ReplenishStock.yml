@@ -1,0 +1,38 @@
+info:
+  name: 13-ReplenishStock
+  type: http
+  seq: 13
+
+http:
+  method: POST
+  url: "{{api-gateway}}/api/v1/inventory/replenish"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "stockId": "{{productId}}",
+        "quantity": 10
+      }
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Склад пополнен для созданного товара", function() {
+          expect(res.status).to.equal(200);
+          expect(res.body.stockId).to.equal(bru.getVar("productId"));
+          expect(res.body.availableQuantity).to.be.at.least(10);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

@@ -1,0 +1,31 @@
+info:
+  name: 17-ShipOrder
+  type: http
+  seq: 17
+
+http:
+  method: POST
+  url: "{{api-gateway}}/api/v1/orders/:orderId/ship"
+  params:
+    - name: orderId
+      value: "{{orderId}}"
+      type: path
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Заказ передан в доставку (SHIPPED)", function() {
+          expect(res.status).to.equal(200);
+          expect(res.body.status).to.equal("SHIPPED");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

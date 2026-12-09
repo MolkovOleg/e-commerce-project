@@ -1,0 +1,31 @@
+info:
+  name: 15-CheckStockAfterReserve
+  type: http
+  seq: 15
+
+http:
+  method: GET
+  url: "{{api-gateway}}/api/v1/inventory/:stockId"
+  params:
+    - name: stockId
+      value: "{{productId}}"
+      type: path
+  auth:
+    type: bearer
+    token: "{{buyerToken}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("После создания заказа на складе зарезервировано 2 шт.", function() {
+          expect(res.status).to.equal(200);
+          expect(res.body.reservedQuantity).to.be.at.least(2);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

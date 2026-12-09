@@ -8,8 +8,11 @@ http:
   url: "{{api-gateway}}/api/v1/users/:profileId"
   params:
     - name: profileId
-      value: eb63418e-d9b0-403a-9885-38ba26617550
+      value: "{{buyerId}}"
       type: path
+  headers:
+    - name: Content-Type
+      value: application/json
   body:
     type: json
     data: |-
@@ -20,7 +23,7 @@ http:
       }
   auth:
     type: bearer
-    token: eyJhbGciOiJIUzI1NiJ9.eyJyb2xlcyI6WyJST0xFX1VTRVIiXSwidXNlcklkIjoiZWI2MzQxOGUtZDliMC00MDNhLTk4ODUtMzhiYTI2NjE3NTUwIiwic3ViIjoib2xlZ0BlY29tbWVyY2UuY29tIiwiaWF0IjoxNzkxNzQ3MjM5LCJleHAiOjE3OTE3NDgxMzl9.AkJC2tmSRqBju4LLslF0YJwLBkWo0QxxrxmWSgYgSdo
+    token: "{{buyerToken}}"
 
 settings:
   encodeUrl: true

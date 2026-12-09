@@ -1,0 +1,31 @@
+info:
+  name: 18-CompleteOrder
+  type: http
+  seq: 18
+
+http:
+  method: POST
+  url: "{{api-gateway}}/api/v1/orders/:orderId/complete"
+  params:
+    - name: orderId
+      value: "{{orderId}}"
+      type: path
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Заказ завершён (COMPLETED), вызван gRPC CommitStock", function() {
+          expect(res.status).to.equal(200);
+          expect(res.body.status).to.equal("COMPLETED");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

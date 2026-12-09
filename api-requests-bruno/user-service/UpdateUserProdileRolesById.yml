@@ -6,17 +6,22 @@ info:
 http:
   method: PATCH
   url: "{{user-service}}/api/v1/users/:profileId/roles"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-User-Roles
+      value: ROLE_ADMIN
   params:
     - name: profileId
-      value: c2d96314-ecec-4136-a920-ea0e5bd75a24
+      value: "{{buyerId}}"
       type: path
   body:
     type: json
     data: |-
       {
-        "roles": 
-        [
-          "ROLE_USER", "ROLE_MANAGER"
+        "roles": [
+          "ROLE_USER",
+          "ROLE_MANAGER"
         ]
       }
   auth: inherit

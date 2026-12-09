@@ -1,7 +1,7 @@
 info:
   name: api-gateway
   type: folder
-  seq: 7
+  seq: 2
 
 request:
   auth: inherit

@@ -1,0 +1,22 @@
+info:
+  name: ShipOrder
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{api-gateway}}/api/v1/orders/:orderId/ship"
+  params:
+    - name: orderId
+      value: "{{orderId}}"
+      type: path
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

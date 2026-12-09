@@ -1,0 +1,40 @@
+info:
+  name: 01-RegisterBuyer
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{api-gateway}}/api/v1/auth/register"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "email": "{{buyerEmail}}",
+        "password": "{{password}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 201 && res.body && res.body.userId) {
+          bru.setVar("buyerId", res.body.userId);
+        }
+    - type: tests
+      code: |-
+        test("Покупатель зарегистрирован в статусе PENDING", function() {
+          expect(res.status).to.equal(201);
+          expect(res.body.status).to.equal("PENDING");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

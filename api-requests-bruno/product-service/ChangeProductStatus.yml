@@ -6,12 +6,15 @@ info:
 http:
   method: PATCH
   url: "{{product-service}}/api/v1/products/:id/status?status=PUBLISHED"
+  headers:
+    - name: X-User-Roles
+      value: ROLE_ADMIN
   params:
     - name: status
       value: PUBLISHED
       type: query
     - name: id
-      value: 6ac4eaeb002fce7cd544eb8a
+      value: "{{productId}}"
       type: path
   auth: inherit
 

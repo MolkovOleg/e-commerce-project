@@ -1,0 +1,23 @@
+info:
+  name: DeleteProduct
+  type: http
+  seq: 8
+
+http:
+  method: DELETE
+  url: "{{product-service}}/api/v1/products/:id"
+  headers:
+    - name: X-User-Roles
+      value: ROLE_ADMIN
+  params:
+    - name: id
+      value: "{{productId}}"
+      type: path
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

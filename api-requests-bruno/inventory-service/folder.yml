@@ -1,7 +1,7 @@
 info:
   name: inventory-service
   type: folder
-  seq: 2
+  seq: 6
 
 request:
   auth: inherit
