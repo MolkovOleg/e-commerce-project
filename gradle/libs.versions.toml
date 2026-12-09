@@ -2,6 +2,7 @@
 springBoot = "3.3.4"
 springCloud = "2023.0.3"
 springDoc = "2.6.0"
+testcontainers = "1.21.4"
 avro = "1.11.4"
 avroPlugin = "1.9.1"
 confluent = "7.7.0"
@@ -81,6 +82,7 @@ spring-boot-starter-mail = { module = "org.springframework.boot:spring-boot-star
 
 
 # Testcontainers & Test HTTP/Mocking
+testcontainers-bom = { module = "org.testcontainers:testcontainers-bom", version.ref = "testcontainers" }
 spring-boot-testcontainers = { module = "org.springframework.boot:spring-boot-testcontainers" }
 testcontainers-junit-jupiter = { module = "org.testcontainers:junit-jupiter" }
 testcontainers-postgresql = { module = "org.testcontainers:postgresql" }

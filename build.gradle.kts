@@ -22,6 +22,7 @@ allprojects {
 // Получение каталога версий и ссылку на BOM
 val catalog = extensions.getByType<VersionCatalogsExtension>().named("libs")
 val springBootBom = catalog.findLibrary("spring-boot-dependencies").get()
+val testcontainersBom = catalog.findLibrary("testcontainers-bom").get()
 
 subprojects {
     apply(plugin = "java")
@@ -106,6 +107,7 @@ subprojects {
 
     if (project.name != "common-lib") {
         dependencies {
+            testImplementation(platform(testcontainersBom))
             testImplementation(catalog.findLibrary("spring-boot-starter-webflux").get())
             testImplementation(catalog.findLibrary("spring-boot-testcontainers").get())
             testImplementation(catalog.findLibrary("testcontainers-junit-jupiter").get())
