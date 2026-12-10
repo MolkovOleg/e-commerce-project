@@ -80,6 +80,11 @@ spring-boot-starter-validation = { module = "org.springframework.boot:spring-boo
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
 spring-boot-starter-mail = { module = "org.springframework.boot:spring-boot-starter-mail" }
 
+# Observability (Mtrics + OpenTelemetry Tracing)
+micrometer-registry-prometheus = { module = "io.micrometer:micrometer-registry-prometheus" }
+micrometer-tracing-bridge-otel = { module = "io.micrometer:micrometer-tracing-bridge-otel" }
+opentelemetry-exporter-otlp = { module = "io.opentelemetry:opentelemetry-exporter-otlp" }
+micrometer-context-propagation = { module = "io.micrometer:context-propagation" }
 
 # Testcontainers & Test HTTP/Mocking
 testcontainers-bom = { module = "org.testcontainers:testcontainers-bom", version.ref = "testcontainers" }
