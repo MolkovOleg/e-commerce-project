@@ -14,10 +14,13 @@ import com.ecommerce.orderservice.dto.OrderResponse;
 import com.ecommerce.orderservice.grpc.InventoryGrpcClient;
 import com.ecommerce.orderservice.repository.OrderRepository;
 import com.ecommerce.orderservice.repository.OutboxMessageRepository;
+import com.ecommerce.orderservice.scheduler.OutboxTraceHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -76,6 +79,7 @@ class OrderServiceTest {
                 outboxCompensationService,
                 orderRepository,
                 outboxMessageRepository,
+                new OutboxTraceHelper(Tracer.NOOP, Propagator.NOOP),
                 inventoryGrpcClient,
                 productClient,
                 objectMapper

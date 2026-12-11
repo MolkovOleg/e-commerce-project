@@ -32,6 +32,9 @@ public class OutboxMessage {
     @Column(nullable = false, updatable = false)
     private UUID id;
 
+    @Column(name = "traceparent", length = 128)
+    private String traceparent;
+
     @Column(name = "aggregate_type", nullable = false, length = 50)
     private String aggregateType;
 

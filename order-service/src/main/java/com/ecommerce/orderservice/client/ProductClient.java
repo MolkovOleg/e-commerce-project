@@ -27,13 +27,14 @@ public class ProductClient {
      */
     @Autowired
     public ProductClient(
+            RestClient.Builder restClient,
             @Value("${product.service.url:http://127.0.0.1:8084}") String productServiceUrl
     ) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(CONNECT_TIMEOUT);
         requestFactory.setReadTimeout(READ_TIMEOUT);
 
-        this.restClient = RestClient.builder()
+        this.restClient = restClient
                 .baseUrl(productServiceUrl)
                 .requestFactory(requestFactory)
                 .build();

@@ -9,6 +9,8 @@ import com.ecommerce.orderservice.repository.OutboxMessageRepository;
 import com.ecommerce.orderservice.service.OrderService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -50,6 +52,7 @@ class OutboxSchedulerTest {
         objectMapper.registerModule(new JavaTimeModule());
         outboxScheduler = new OutboxScheduler(
                 outboxMessageRepository,
+                new OutboxTraceHelper(Tracer.NOOP, Propagator.NOOP),
                 kafkaTemplate,
                 objectMapper,
                 inventoryGrpcClient

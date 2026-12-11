@@ -33,6 +33,7 @@ public class OutboxScheduler {
     private static final int MAX_BACKOFF_SHIFT = 6;
 
     private final OutboxMessageRepository outboxMessageRepository;
+    private final OutboxTraceHelper outboxTraceHelper;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final ObjectMapper objectMapper;
     private final InventoryGrpcClient inventoryGrpcClient;
@@ -53,52 +54,60 @@ public class OutboxScheduler {
         log.info("Found {} pending messages to process", pendingMessages.size());
 
         for (OutboxMessage message : pendingMessages) {
-            try {
-                if (OrderService.RELEASE_STOCK_TOPIC.equals(message.getTopic())) {
-                    // Внутренняя SAGA-компенсация: выполняем отложенное снятие брони через gRPC вместо Kafka,
-                    // при false бросаем исключение, чтобы Outbox оставил задачу в PENDING для повторной попытки
-                    boolean released = inventoryGrpcClient.releaseStock(message.getAggregateId());
-                    if (!released) {
-                        throw new IllegalStateException(
-                                "Inventory service failed to release stock for orderId=" +
-                                        message.getAggregateId());
-                    }
-                } else {
-                    SpecificRecord avroRecord = buildAvroRecord(message);
-
-                    // Синхронно ждем подтверждение от брокера Kafka перед сменой статуса на SENT
-                    kafkaTemplate.send(message.getTopic(), message.getAggregateId(), avroRecord)
-                            .get(5, TimeUnit.SECONDS);
-                }
-
-                message.setStatus(OutboxStatus.SENT);
-                message.setProcessedAt(Instant.now());
-                message.setErrorMessage(null);
-
-                log.info("Successfully published outbox message id={}, topic={} aggregateId={}",
-                        message.getId(), message.getTopic(), message.getAggregateId());
-            } catch (Exception ex) {
-                if (ex instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                }
-
-                int nextRetry = message.getRetryCount() + 1;
-                long backoffSeconds = calculateBackoffSeconds(nextRetry);
-
-                // Не переводим в вечный FAILED: оставляем PENDING с экспоненциальным бэкоффом до 60с
-                message.setRetryCount(nextRetry);
-                message.setStatus(OutboxStatus.PENDING);
-                message.setNextRetryAt(Instant.now().plusSeconds(backoffSeconds));
-                message.setErrorMessage(ex.getMessage() != null
-                        ? ex.getMessage()
-                        : ex.getClass().getSimpleName()
-                );
-
-                log.warn("Failed to process outbox message id={} (retry #{}), next retry in {}s: {}",
-                        message.getId(), nextRetry, backoffSeconds, message.getErrorMessage());
-            }
-            outboxMessageRepository.save(message);
+            outboxTraceHelper.runInParentSpan(
+                    message.getTraceparent(),
+                    "outbox.process",
+                    () -> processSingleMessage(message)
+            );
         }
+    }
+
+    private void processSingleMessage(OutboxMessage message) {
+        try {
+            if (OrderService.RELEASE_STOCK_TOPIC.equals(message.getTopic())) {
+                // Внутренняя SAGA-компенсация: выполняем отложенное снятие брони через gRPC вместо Kafka,
+                // при false бросаем исключение, чтобы Outbox оставил задачу в PENDING для повторной попытки
+                boolean released = inventoryGrpcClient.releaseStock(message.getAggregateId());
+                if (!released) {
+                    throw new IllegalStateException(
+                            "Inventory service failed to release stock for orderId=" +
+                                    message.getAggregateId());
+                }
+            } else {
+                SpecificRecord avroRecord = buildAvroRecord(message);
+
+                // Синхронно ждем подтверждение от брокера Kafka перед сменой статуса на SENT
+                kafkaTemplate.send(message.getTopic(), message.getAggregateId(), avroRecord)
+                        .get(5, TimeUnit.SECONDS);
+            }
+
+            message.setStatus(OutboxStatus.SENT);
+            message.setProcessedAt(Instant.now());
+            message.setErrorMessage(null);
+
+            log.info("Successfully published outbox message id={}, topic={} aggregateId={}",
+                    message.getId(), message.getTopic(), message.getAggregateId());
+        } catch (Exception ex) {
+            if (ex instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+
+            int nextRetry = message.getRetryCount() + 1;
+            long backoffSeconds = calculateBackoffSeconds(nextRetry);
+
+            // Не переводим в вечный FAILED: оставляем PENDING с экспоненциальным бэкоффом до 60с
+            message.setRetryCount(nextRetry);
+            message.setStatus(OutboxStatus.PENDING);
+            message.setNextRetryAt(Instant.now().plusSeconds(backoffSeconds));
+            message.setErrorMessage(ex.getMessage() != null
+                    ? ex.getMessage()
+                    : ex.getClass().getSimpleName()
+            );
+
+            log.warn("Failed to process outbox message id={} (retry #{}), next retry in {}s: {}",
+                    message.getId(), nextRetry, backoffSeconds, message.getErrorMessage());
+        }
+        outboxMessageRepository.save(message);
     }
 
     /**
