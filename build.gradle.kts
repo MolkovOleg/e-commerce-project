@@ -107,6 +107,7 @@ subprojects {
 
     if (project.name != "common-lib") {
         dependencies {
+            implementation(catalog.findLibrary("logstash-logback-encoder").get())
             implementation(catalog.findLibrary("micrometer-registry-prometheus").get())
             implementation(catalog.findLibrary("micrometer-tracing-bridge-otel").get())
             implementation(catalog.findLibrary("opentelemetry-exporter-otlp").get())
