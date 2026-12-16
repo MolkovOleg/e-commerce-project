@@ -2,7 +2,6 @@ services:
   # ------------------------------------------------------------------------
   # Инфраструктура платформы
   # ------------------------------------------------------------------------
-
   # PostgreSQL (auth, user, inventory, order) микросервисы
   postgres:
     image: postgres:15-alpine
@@ -112,10 +111,74 @@ services:
     networks:
       - ecommerce-project
 
+  jaeger:
+    image: jaegertracing/all-in-one:1.60
+    container_name: ecommerce-jaeger
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686" # Jaeger UI
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    networks:
+      - ecommerce-project
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: ecommerce-prometheus
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9091:9090" # На хосте 9091, т.к. 9090 занят gRPC inventory-service
+    networks:
+      - ecommerce-project
+
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: ecommerce-loki
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    networks:
+      - ecommerce-project
+
+  promtail:
+    image: grafana/promtail:3.3.2
+    container_name: ecommerce-promtail
+    command: -config.file=/etc/promtail/promtail-config.yaml
+    volumes:
+      - ./docker/promtail/promtail-config.yaml:/etc/promtail/promtail-config.yaml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    networks:
+      - ecommerce-project
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: ecommerce-grafana
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+      - loki
+      - jaeger
+    networks:
+      - ecommerce-project
   # ------------------------------------------------------------------------
   # Микросервисы платформы
   # ------------------------------------------------------------------------
-
   api-gateway:
     image: ecommerce-api-gateway:latest
     build:
@@ -148,6 +211,8 @@ services:
     env_file:
       - .secrets/dev/.env
     environment:
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
       SPRING_DATA_REDIS_HOST: redis
       AUTH_SERVICE_URL: http://auth-service:8081
       USER_SERVICE_URL: http://user-service:8083
@@ -181,6 +246,8 @@ services:
     env_file:
       - .secrets/dev/.env
     environment:
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/auth_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
@@ -212,6 +279,8 @@ services:
     env_file:
       - .secrets/dev/.env
     environment:
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/user_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
@@ -242,6 +311,8 @@ services:
     env_file:
       - .secrets/dev/.env
     environment:
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
       SPRING_DATA_MONGODB_URI: mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongo:27017/product_db?authSource=admin
       SPRING_DATA_REDIS_HOST: redis
     networks:
@@ -268,6 +339,8 @@ services:
     env_file:
       - .secrets/dev/.env
     environment:
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/inventory_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
@@ -300,6 +373,8 @@ services:
     env_file:
       - .secrets/dev/.env
     environment:
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/order_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
@@ -337,6 +412,8 @@ services:
     env_file:
       - .secrets/dev/.env
     environment:
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
       SPRING_DATA_MONGODB_URI: mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongo:27017/notification_db?authSource=admin
       SPRING_DATA_REDIS_HOST: redis
       SPRING_KAFKA_BOOTSTRAP_SERVERS: redpanda-kafka:9092
@@ -352,6 +429,9 @@ volumes:
   mongo_data:
   redis_data:
   redpanda_data:
+  prometheus_data:
+  loki_data:
+  grafana_data:
 
 networks:
   ecommerce-project:

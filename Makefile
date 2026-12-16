@@ -26,7 +26,7 @@ dev-up:
 dev-infra:
 	@test -f .secrets/dev/.env || cp .secrets/dev/.env.example .secrets/dev/.env
 	@echo "Запуск только инфраструктуру (Postgres, Mongo, Redis, Kafka) с ожиданием готовности..."
-	docker compose --env-file .secrets/dev/.env up -d --wait postgres mongo redis redpanda-kafka redpanda-kafka-console
+	docker compose --env-file .secrets/dev/.env up -d --wait postgres mongo redis redpanda-kafka redpanda-kafka-console mailpit
 	@echo "Инфраструктура готова!"
 	docker compose --env-file .secrets/dev/.env ps
 

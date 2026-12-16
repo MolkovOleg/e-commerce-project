@@ -3,6 +3,7 @@ package com.ecommerce.orderservice.service;
 import com.ecommerce.orderservice.domain.OutboxMessage;
 import com.ecommerce.orderservice.domain.OutboxStatus;
 import com.ecommerce.orderservice.repository.OutboxMessageRepository;
+import com.ecommerce.orderservice.scheduler.OutboxTraceHelper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class OutboxCompensationService {
 
     private final OutboxMessageRepository outboxMessageRepository;
+    private final OutboxTraceHelper outboxTraceHelper;
 
     /**
      * Фиксирует задачу отложенного снятия брони в новой независимой транзакции (REQUIRES_NEW).
@@ -30,6 +32,7 @@ public class OutboxCompensationService {
         OutboxMessage message = OutboxMessage.builder()
                 .aggregateType(OrderService.AGGREGATE_TYPE_ORDER)
                 .aggregateId(orderId)
+                .traceparent(outboxTraceHelper.captureTraceparent())
                 .topic(OrderService.RELEASE_STOCK_TOPIC)
                 .payload("{\"orderId\":\"" + orderId + "\"}")
                 .status(OutboxStatus.PENDING)

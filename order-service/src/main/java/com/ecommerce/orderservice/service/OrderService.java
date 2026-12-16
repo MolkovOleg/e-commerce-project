@@ -16,6 +16,7 @@ import com.ecommerce.orderservice.dto.outbox.OrderStatusChangedPayload;
 import com.ecommerce.orderservice.grpc.InventoryGrpcClient;
 import com.ecommerce.orderservice.repository.OrderRepository;
 import com.ecommerce.orderservice.repository.OutboxMessageRepository;
+import com.ecommerce.orderservice.scheduler.OutboxTraceHelper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.grpc.Status;
@@ -51,10 +52,10 @@ public class OrderService {
     private final OutboxCompensationService outboxCompensationService;
     private final OrderRepository orderRepository;
     private final OutboxMessageRepository outboxMessageRepository;
+    private final OutboxTraceHelper outboxTraceHelper;
     private final InventoryGrpcClient inventoryGrpcClient;
     private final ProductClient productClient;
     private final ObjectMapper objectMapper;
-
 
     @Transactional
     public OrderResponse createOrder(UUID userId, CreateOrderRequest request) {
@@ -371,6 +372,7 @@ public class OrderService {
             OutboxMessage outboxMessage = OutboxMessage.builder()
                     .aggregateType(AGGREGATE_TYPE_ORDER)
                     .aggregateId(aggregateId)
+                    .traceparent(outboxTraceHelper.captureTraceparent())
                     .topic(topic)
                     .payload(jsonPayload)
                     .status(OutboxStatus.PENDING)
