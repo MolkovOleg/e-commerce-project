@@ -48,6 +48,9 @@ management:
   endpoint:
     health:
       show-details: always
+  observations:
+    enable:
+      "[tasks.scheduled.execution]": false
   metrics:
     tags:
       application: ${spring.application.name}

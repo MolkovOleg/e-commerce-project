@@ -61,6 +61,9 @@ management:
     distribution:
       percentiles-histogram:
         http.server.requests: true
+  observations:
+    enable:
+      "[spring.security]": false
   tracing:
     sampling:
       probability: 1.0

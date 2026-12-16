@@ -30,6 +30,7 @@ dependencies {
     compileOnly("org.springframework:spring-tx")
 
     compileOnly(libs.logstash.logback.encoder)
+    compileOnly(libs.spring.boot.starter.actuator)
 }
 
 avro {
