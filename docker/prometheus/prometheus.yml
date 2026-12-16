@@ -1,0 +1,15 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: ecommerce-microservices
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - api-gateway:8082
+          - auth-service:8081
+          - user-service:8083
+          - product-service:8084
+          - inventory-service:8085
+          - order-service:8086
+          - notification-service:8087
