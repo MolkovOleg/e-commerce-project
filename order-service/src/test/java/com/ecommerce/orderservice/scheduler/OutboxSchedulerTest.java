@@ -110,4 +110,56 @@ class OutboxSchedulerTest {
         assertThat(outboxScheduler.calculateBackoffSeconds(6)).isEqualTo(60L);
         assertThat(outboxScheduler.calculateBackoffSeconds(100)).isEqualTo(60L);
     }
+
+    @Test
+    @DisplayName("Неподдерживаемый топик (IllegalArgumentException) сразу переводит сообщение в FAILED")
+    void processOutboxShouldMarkFailedWhenTopicUnsupported() {
+        OutboxMessage message = OutboxMessage.builder()
+                .id(UUID.randomUUID())
+                .aggregateType(OrderService.AGGREGATE_TYPE_ORDER)
+                .aggregateId(UUID.randomUUID().toString())
+                .topic("unknown.topic")
+                .payload("{}")
+                .status(OutboxStatus.PENDING)
+                .retryCount(0)
+                .nextRetryAt(Instant.now().minusSeconds(1))
+                .build();
+
+        when(outboxMessageRepository.findPendingForUpdateSkipLocked(any(Instant.class), anyInt()))
+                .thenReturn(List.of(message));
+
+        outboxScheduler.processOutboxMessages();
+
+        assertThat(message.getStatus()).isEqualTo(OutboxStatus.FAILED);
+        assertThat(message.getProcessedAt()).isNotNull();
+        assertThat(message.getRetryCount()).isZero();
+        assertThat(message.getErrorMessage()).contains("Unsupported outbox topic");
+        verify(outboxMessageRepository).save(message);
+    }
+
+    @Test
+    @DisplayName("Битый JSON payload (JsonProcessingException) сразу переводит сообщение в FAILED")
+    void processOutboxShouldMarkFailedWhenPayloadInvalidJson() {
+        OutboxMessage message = OutboxMessage.builder()
+                .id(UUID.randomUUID())
+                .aggregateType(OrderService.AGGREGATE_TYPE_ORDER)
+                .aggregateId(UUID.randomUUID().toString())
+                .topic(OrderService.ORDER_STATUS_CHANGED_TOPIC)
+                .payload("{not-valid-json")
+                .status(OutboxStatus.PENDING)
+                .retryCount(0)
+                .nextRetryAt(Instant.now().minusSeconds(1))
+                .build();
+
+        when(outboxMessageRepository.findPendingForUpdateSkipLocked(any(Instant.class), anyInt()))
+                .thenReturn(List.of(message));
+
+        outboxScheduler.processOutboxMessages();
+
+        assertThat(message.getStatus()).isEqualTo(OutboxStatus.FAILED);
+        assertThat(message.getProcessedAt()).isNotNull();
+        assertThat(message.getRetryCount()).isZero();
+        assertThat(message.getErrorMessage()).isNotBlank();
+        verify(outboxMessageRepository).save(message);
+    }
 }

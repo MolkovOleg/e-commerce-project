@@ -222,7 +222,7 @@ class OrderServiceIT {
         assertThat(orderRepository.count()).isZero();
         assertThat(outboxMessageRepository.count()).isZero();
         assertThat(GRPC_SERVICE.getReservedOrderIds()).hasSize(1);
-        assertThat(GRPC_SERVICE.getReservedOrderIds())
+        assertThat(GRPC_SERVICE.getReleasedOrderIds())
                 .containsExactlyElementsOf(GRPC_SERVICE.getReservedOrderIds());
     }
 

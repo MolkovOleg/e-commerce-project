@@ -21,6 +21,7 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.propagation.Propagator;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,10 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -56,25 +61,26 @@ class OrderServiceTest {
 
     @Mock
     private OrderRepository orderRepository;
-
     @Mock
     private OutboxMessageRepository outboxMessageRepository;
-
     @Mock
     private OutboxCompensationService outboxCompensationService;
-
     @Mock
     private InventoryGrpcClient inventoryGrpcClient;
-
     @Mock
     private ProductClient productClient;
-
     private OrderService orderService;
 
     @BeforeEach
     void setUp() {
         ObjectMapper objectMapper = new ObjectMapper();
         objectMapper.registerModule(new JavaTimeModule());
+        TransactionTemplate transactionTemplate = new TransactionTemplate() {
+            @Override
+            public @Nullable <T> T execute(TransactionCallback<T> action) throws TransactionException {
+                return action.doInTransaction(new SimpleTransactionStatus());
+            }
+        };
         orderService = new OrderService(
                 outboxCompensationService,
                 orderRepository,
@@ -82,7 +88,8 @@ class OrderServiceTest {
                 new OutboxTraceHelper(Tracer.NOOP, Propagator.NOOP),
                 inventoryGrpcClient,
                 productClient,
-                objectMapper
+                objectMapper,
+                transactionTemplate
         );
     }
 
@@ -194,6 +201,7 @@ class OrderServiceTest {
         verify(outboxMessageRepository).save(outboxCaptor.capture());
 
         assertThat(outboxCaptor.getValue().getTopic()).isEqualTo(OrderService.ORDER_STATUS_CHANGED_TOPIC);
+        assertThat(outboxCaptor.getValue().getPayload()).contains("Cancelled by user");
     }
 
     @Test
@@ -601,5 +609,29 @@ class OrderServiceTest {
         verify(outboxMessageRepository, times(2)).save(outboxCaptor.capture());
         assertThat(outboxCaptor.getAllValues())
                 .allSatisfy(msg -> assertThat(msg.getPayload()).contains("buyer@example.com"));
+    }
+
+    @Test
+    @DisplayName("Создание заказа: UNKNOWN от склада -> ServiceUnavailableException и компенсация в Outbox")
+    void testCreateOrderShouldScheduleReleaseCompensationOnUnknownStatus() {
+        UUID userId = UUID.randomUUID();
+        CreateOrderRequest request = new CreateOrderRequest(List.of(
+                new OrderItemRequest("SKU-100", 1, null)
+        ));
+
+        when(productClient.getPublishedProduct("SKU-100")).thenReturn(
+                new ProductDetailsResponse("SKU-100", "Product 100",
+                        new BigDecimal("100.00"), "PUBLISHED")
+        );
+
+        when(inventoryGrpcClient.reserveStock(anyString(), anyList())).thenThrow(
+                new ServiceUnavailableException("Connection lost",
+                        new StatusRuntimeException(Status.UNKNOWN))
+        );
+
+        assertThatThrownBy(() -> orderService.createOrder(userId, request))
+                .isInstanceOf(ServiceUnavailableException.class);
+
+        verify(outboxCompensationService).scheduleReleaseStock(anyString());
     }
 }

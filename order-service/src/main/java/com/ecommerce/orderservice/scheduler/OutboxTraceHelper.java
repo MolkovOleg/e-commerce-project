@@ -58,4 +58,14 @@ public class OutboxTraceHelper {
             span.end();
         }
     }
+
+    /**
+     * Помечает текущий спан ошибкой без прерывания пакетной обработки
+     */
+    public void markCurrentSpanError(Throwable ex) {
+        Span currentSpan = tracer.currentSpan();
+        if (currentSpan != null) {
+            currentSpan.error(ex);
+        }
+    }
 }
