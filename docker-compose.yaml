@@ -128,6 +128,7 @@ services:
     container_name: ecommerce-prometheus
     volumes:
       - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/prometheus/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
       - prometheus_data:/prometheus
     ports:
       - "9091:9090" # На хосте 9091, т.к. 9090 занят gRPC inventory-service
