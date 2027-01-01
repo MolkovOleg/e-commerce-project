@@ -7,6 +7,7 @@ import com.ecommerce.notificationservice.repository.NotificationTemplateReposito
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 
 @Slf4j
@@ -39,7 +40,7 @@ public class NotificationTemplateInitializer implements CommandLineRunner {
                 NotificationChannel.EMAIL,
                 "Order #{{orderId}} status updated to {{newStatus}}",
                 "Hello! The status of your order #{{orderId}} has changed from {{oldStatus}} to {{newStatus}}. " +
-                        "Reason {{reason}}."
+                        "Reason: {{reason}}."
         );
 
         loadTemplateIfMissing(
@@ -70,8 +71,15 @@ public class NotificationTemplateInitializer implements CommandLineRunner {
                     .bodyTemplate(bodyTemplate)
                     .build();
 
-            templateRepository.save(template);
-            log.info("Default notification template has been loaded: type={}, channel={}", type, channel);
+            try {
+                templateRepository.save(template);
+                log.info("Default notification template has been loaded: type={}, channel={}",
+                        type, channel);
+            } catch (DuplicateKeyException ex) {
+                log.info("Default notification template already created by another instance: type={}, channel={}",
+                        type, channel);
+            }
+
         }
     }
 }

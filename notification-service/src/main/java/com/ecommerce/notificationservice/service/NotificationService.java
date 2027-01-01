@@ -17,18 +17,27 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -36,10 +45,17 @@ import java.util.Set;
 public class NotificationService {
 
     private static final int MAX_RETRY_ATTEMPTS = 5;
+    private static final int DEFERRED_BATCH_SIZE = 50;
+    private static final Duration STALE_PROCESSING_TIMEOUT = Duration.ofMinutes(2);
+    private static final Duration THROTTLE_DEFER_DURATION = Duration.ofSeconds(10);
+    private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\{\\{(\\w+)}}");
+
+    private final MongoTemplate mongoTemplate;
     private final NotificationLogRepository logRepository;
     private final NotificationTemplateRepository templateRepository;
     private final LeakyBucketRateLimiter rateLimiter;
     private final JavaMailSender mailSender;
+
     @Value("${app.base-url:http://127.0.0.1:8082}")
     private String baseUrl = "http://127.0.0.1:8082";
 
@@ -141,14 +157,14 @@ public class NotificationService {
      */
 
     public int retryLimitedNotifications() {
-        List<NotificationLog> deferredLogs = logRepository
-                .findTop50ByStatusOrderByCreatedAtAsc(NotificationStatus.RATE_LIMITED);
+        releaseStaleProcessing();
+
+        List<NotificationLog> deferredLogs = findReadyDeferredNotifications();
         if (deferredLogs.isEmpty()) {
             return 0;
         }
 
         int sentCount = 0;
-
         // Кэшируем уже переполненные связки userId:channel в рамках текущего тика, чтобы не заходить в Redis
         Set<String> throttledKeys = new HashSet<>();
 
@@ -159,44 +175,118 @@ public class NotificationService {
                 continue;
             }
 
-            if (!rateLimiter.tryAcquire(deferredLog.getUserId(), channel)) {
+            NotificationLog claimed = tryClaimForProcessing(deferredLog.getId());
+            if (claimed == null) {
+                continue; // Уже захвачено другой репликой
+            }
+
+            if (channel == NotificationChannel.EMAIL &&
+                    !StringUtils.hasText(claimed.getRecipientEmail())) {
+                claimed.setStatus(NotificationStatus.FAILED);
+                claimed.setProcessingStartedAt(null);
+                claimed.setNextRetryAt(null);
+                claimed.setErrorMessage("Recipient email is empty");
+                logRepository.save(claimed);
+                log.warn("Deferred email skipped due to empty recipientEmail: id={}, eventId={}",
+                        claimed.getId(), claimed.getEventId());
+                continue;
+            }
+
+            if (!rateLimiter.tryAcquire(claimed.getUserId(), channel)) {
                 throttledKeys.add(rateLimitKey);
+                Instant nextRetryAt = Instant.now().plus(THROTTLE_DEFER_DURATION);
+                claimed.setStatus(NotificationStatus.RATE_LIMITED);
+                claimed.setProcessingStartedAt(null);
+                claimed.setNextRetryAt(nextRetryAt);
+                logRepository.save(claimed);
+                deferThrottledChannel(claimed.getUserId(), channel, nextRetryAt);
                 continue;
             }
 
             try {
                 sendNotification(
-                        deferredLog.getUserId(),
-                        deferredLog.getRecipientEmail(),
+                        claimed.getUserId(),
+                        claimed.getRecipientEmail(),
                         channel,
-                        deferredLog.getSubject(),
-                        deferredLog.getBody()
+                        claimed.getSubject(),
+                        claimed.getBody()
                 );
-                deferredLog.setStatus(NotificationStatus.SENT);
-                deferredLog.setErrorMessage(null);
-                logRepository.save(deferredLog);
+                claimed.setStatus(NotificationStatus.SENT);
+                claimed.setErrorMessage(null);
+                claimed.setProcessingStartedAt(null);
+                claimed.setNextRetryAt(null);
+                logRepository.save(claimed);
                 sentCount++;
                 log.info("Deferred notification resent: id={}, eventId={}, channel={}",
-                        deferredLog.getId(), deferredLog.getEventId(), channel);
+                        claimed.getId(), claimed.getEventId(), channel);
             } catch (Exception ex) {
-                int nextRetryCount = deferredLog.getRetryCount() + 1;
-                deferredLog.setRetryCount(nextRetryCount);
-                deferredLog.setErrorMessage("Retry delivery failed: " + ex.getMessage());
+                int nextRetryCount = claimed.getRetryCount() + 1;
+                claimed.setRetryCount(nextRetryCount);
+                claimed.setProcessingStartedAt(null);
+                claimed.setErrorMessage("Retry delivery failed: " + ex.getMessage());
 
                 if (nextRetryCount >= MAX_RETRY_ATTEMPTS) {
-                    deferredLog.setStatus(NotificationStatus.FAILED);
+                    claimed.setStatus(NotificationStatus.FAILED);
+                    claimed.setNextRetryAt(null);
                     log.error("Deferred notification marked as FAILED after {} attempts: id={}, eventId={}, channel={}",
-                            nextRetryCount, deferredLog.getId(), deferredLog.getEventId(), channel, ex);
+                            nextRetryCount, claimed.getId(), claimed.getEventId(), channel, ex);
                 } else {
+                    claimed.setStatus(NotificationStatus.RATE_LIMITED);
+                    claimed.setNextRetryAt(Instant.now().plus(THROTTLE_DEFER_DURATION));
                     log.error("Failed to resend deferred notification (attempt {}/{}): id={}, " +
                                     "eventId={}, channel={}, error={}",
-                            nextRetryCount, MAX_RETRY_ATTEMPTS, deferredLog.getId(),
-                            deferredLog.getEventId(), channel, ex.getMessage(), ex);
+                            nextRetryCount, MAX_RETRY_ATTEMPTS, claimed.getId(),
+                            claimed.getEventId(), channel, ex.getMessage(), ex);
                 }
-                logRepository.save(deferredLog);
+                logRepository.save(claimed);
             }
         }
         return sentCount;
+    }
+
+    private void deferThrottledChannel(
+            String userId,
+            NotificationChannel channel,
+            Instant nextRetryAt) {
+        Query query = Query.query(Criteria.where("status").is(NotificationStatus.RATE_LIMITED)
+                .and("userId").is(userId)
+                .and("channel").is(channel));
+        Update update = new Update().set("nextRetryAt", nextRetryAt);
+        mongoTemplate.updateMulti(query, update, NotificationLog.class);
+    }
+
+    private NotificationLog tryClaimForProcessing(String id) {
+        Query query = Query.query(Criteria.where("_id").is(id)
+                .and("status").is(NotificationStatus.RATE_LIMITED));
+        Update update = new Update()
+                .set("status", NotificationStatus.PROCESSING)
+                .set("processingStartedAt", Instant.now());
+        FindAndModifyOptions options = FindAndModifyOptions.options().returnNew(true);
+        return mongoTemplate.findAndModify(query, update, options, NotificationLog.class);
+    }
+
+    private List<NotificationLog> findReadyDeferredNotifications() {
+        Instant now = Instant.now();
+        Query query = Query.query(new Criteria().andOperator(
+                        Criteria.where("status").is(NotificationStatus.RATE_LIMITED),
+                        new Criteria().orOperator(
+                                Criteria.where("nextRetryAt").is(null),
+                                Criteria.where("nextRetryAt").lte(now)
+                        )
+                ))
+                .with(Sort.by(Sort.Direction.ASC, "createdAt"))
+                .limit(DEFERRED_BATCH_SIZE);
+        return mongoTemplate.find(query, NotificationLog.class);
+    }
+
+    private void releaseStaleProcessing() {
+        Instant staleThreshold = Instant.now().minus(STALE_PROCESSING_TIMEOUT);
+        Query staleQuery = Query.query(Criteria.where("status").is(NotificationStatus.PROCESSING)
+                .and("processingStartedAt").lt(staleThreshold));
+        Update resetUpdate = new Update()
+                .set("status", NotificationStatus.RATE_LIMITED)
+                .unset("processingStartedAt");
+        mongoTemplate.updateMulti(staleQuery, resetUpdate, NotificationLog.class);
     }
 
     private void processNotification(
@@ -229,6 +319,26 @@ public class NotificationService {
             String body = renderTemplate(template.getBodyTemplate(), variables);
             String targetEmail = channel == NotificationChannel.EMAIL ? normalizedEmail : null;
 
+            // Проверка пустого email и сохранение идемпотентности уведомлений
+            if (channel == NotificationChannel.EMAIL && !StringUtils.hasText(targetEmail)) {
+                NotificationLog failedLog = NotificationLog.builder()
+                        .eventId(eventId)
+                        .userId(userId)
+                        .orderId(orderId)
+                        .recipientEmail(targetEmail)
+                        .type(type)
+                        .channel(channel)
+                        .subject(subject)
+                        .body(body)
+                        .status(NotificationStatus.FAILED)
+                        .errorMessage("Recipient email is empty")
+                        .createdAt(Instant.now())
+                        .build();
+                logRepository.save(failedLog);
+                log.warn("Recipient email is empty, marking notification FAILED without spending token: "
+                        + "eventId={}, userId={}", eventId, userId);
+                continue;
+            }
 
             // 3. Проверка Rate Limiter (защита от спама)
             boolean allowed = rateLimiter.tryAcquire(userId, channel);
@@ -247,6 +357,7 @@ public class NotificationService {
                         .body(body)
                         .status(NotificationStatus.RATE_LIMITED)
                         .errorMessage("Rate limit exceeded")
+                        .nextRetryAt(Instant.now())
                         .createdAt(Instant.now())
                         .build();
 
@@ -311,12 +422,19 @@ public class NotificationService {
         if (template == null) {
             return null;
         }
-        String rendered = template;
-        for (Map.Entry<String, String> entry : variables.entrySet()) {
-            String value = entry.getValue() != null ? entry.getValue() : "";
-            rendered = rendered.replace("{{" + entry.getKey() + "}}", value);
+        Matcher matcher = PLACEHOLDER_PATTERN.matcher(template);
+        StringBuilder result = new StringBuilder();
+        while (matcher.find()) {
+            String key = matcher.group(1);
+            if (!variables.containsKey(key)) {
+                matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group(0)));
+            } else {
+                String value = variables.get(key);
+                matcher.appendReplacement(result, Matcher.quoteReplacement(value != null ? value : ""));
+            }
         }
-        return rendered;
+        matcher.appendTail(result);
+        return result.toString();
     }
 
     private NotificationResponse mapToNotificationResponse(NotificationLog notification) {
