@@ -38,7 +38,7 @@ public class InventoryService {
     public InventoryResponse replenishStock(ReplenishStockRequest request) {
         InventoryItem item = inventoryRepository.findByStockIdWithLock(request.stockId())
                 .map(existingItem -> {
-                    existingItem.setQuantity(existingItem.getQuantity() + request.quantity());
+                    existingItem.setQuantity(Math.addExact(existingItem.getQuantity(), request.quantity()));
                     return existingItem;
                 })
                 .orElseGet(() -> InventoryItem.builder()
@@ -49,7 +49,7 @@ public class InventoryService {
 
         InventoryItem savedItem = inventoryRepository.save(item);
         log.info("Success replenish items with stockId={} quantity={} and total quantity={}",
-                request.stockId(), request.quantity(), savedItem.getAvailableQuantity());
+                request.stockId(), request.quantity(), savedItem.getQuantity());
         return mapToResponse(savedItem);
     }
 
@@ -71,16 +71,30 @@ public class InventoryService {
      */
     @Transactional
     public boolean reserveStock(String orderId, List<StockItem> items) {
-        log.info("Trying to reserve items with orderId={}, itemsCount={}", orderId, items.size());
-
         if (items == null || items.isEmpty()) {
             log.warn("Cannot reserve stock for orderId={}: items list is empty", orderId);
             return false;
         }
 
+        for (StockItem item : items) {
+            if (item.getStockId().isBlank() || item.getQuantity() <= 0) {
+                throw new IllegalArgumentException(
+                        "Invalid stock item for orderId=" + orderId + ": stockId=" + item.getStockId()
+                                + ", quantity=" + item.getQuantity());
+            }
+        }
+
+        log.info("Trying to reserve items with orderId={}, itemsCount={}", orderId, items.size());
+
         // Формируем блокировку для одного orderId, чтобы компенсация releaseStock при таймауте gRPC
         // не записала tombstone раньше COMMIT
         stockReservationRepository.lockByOrderId(orderId);
+
+        // Проверка, что запоздалый/повторный запрос не зарезервировал уже завершенный заказ повторно
+        if (stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.COMMITTED)) {
+            log.warn("Cannot reserve stock for orderId={}: reservation already COMMITTED", orderId);
+            return false;
+        }
 
         // Защита от гонки во времени (Out-of-Order): если компенсация releaseStock пришла раньше запоздалого запроса
         // на бронь (например, после таймаута клиента), наличие tombstone-маркера RELEASED запрещает резервирование
@@ -207,6 +221,11 @@ public class InventoryService {
         // Если активных броней нет (например, отмена прибежала раньше запоздалого reserveStock из-за таймаута),
         // оставляем tombstone-маркер RELEASED. Используем quantity=1 из-за ограничения БД (CHECK quantity > 0)
         if (reservations.isEmpty()) {
+            if (stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.COMMITTED)) {
+                log.warn("Cannot release stock for orderId={}: reservation already COMMITTED", orderId);
+                return;
+            }
+
             if (!stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.RELEASED)) {
                 StockReservation tombstone = StockReservation.builder()
                         .orderId(orderId)

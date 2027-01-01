@@ -21,8 +21,10 @@ import java.util.Map;
 
 @Document(collection = "products")
 @CompoundIndexes({
-        @CompoundIndex(name = "category_status_idx", def = "{'category': 1, 'status': 1}"),
-        @CompoundIndex(name = "price_status_idx", def = "{'price': 1, 'status': 1}")
+        @CompoundIndex(name = "status_created_idx", def = "{'status': 1, 'createdAt': -1}"),
+        @CompoundIndex(name = "status_category_created_idx", def = "{'status': 1, 'category': 1, 'createdAt': -1}"),
+        @CompoundIndex(name = "status_price_created_idx", def = "{'status': 1, 'price': 1, 'createdAt': -1}"),
+        @CompoundIndex(name = "status_category_price_created_idx", def = "{'status': 1, 'category': 1, 'price': 1, 'createdAt': -1}")
 })
 @Getter
 @Setter

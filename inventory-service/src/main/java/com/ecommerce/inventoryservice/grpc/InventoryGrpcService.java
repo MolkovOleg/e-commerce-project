@@ -48,7 +48,7 @@ public class InventoryGrpcService extends InventoryServiceGrpc.InventoryServiceI
             responseObserver.onNext(grpcResponse);
             responseObserver.onCompleted();
         } catch (NoSuchElementException ex) {
-            log.error("gRPC CheckStock error for stockId {}", stockId, ex);
+            log.warn("gRPC CheckStock not found for stockId {}", stockId, ex);
             responseObserver.onError(Status.NOT_FOUND
                     .withDescription(ex.getMessage())
                     .asRuntimeException());
@@ -82,6 +82,11 @@ public class InventoryGrpcService extends InventoryServiceGrpc.InventoryServiceI
                     .build();
             responseObserver.onNext(grpcResponse);
             responseObserver.onCompleted();
+        } catch (IllegalArgumentException ex) {
+            log.warn("gRPC ReserveStock invalid request for orderId={}: {}", orderId, ex.getMessage());
+            responseObserver.onError(Status.INVALID_ARGUMENT
+                    .withDescription(ex.getMessage())
+                    .asRuntimeException());
         } catch (Exception ex) {
             log.error("gRPC ReserveStock error for orderId={}", orderId, ex);
             Status status = Context.current().isCancelled()

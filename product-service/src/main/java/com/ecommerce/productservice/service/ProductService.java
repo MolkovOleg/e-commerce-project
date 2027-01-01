@@ -144,9 +144,11 @@ public class ProductService {
 
         Query query = new Query(criteria).with(pageable);
         List<Product> content = mongoTemplate.find(query, Product.class);
-        long total = mongoTemplate.count(Query.of(query).limit(-1).skip(-1), Product.class);
 
-        return PageableExecutionUtils.getPage(content, pageable, () -> total)
+        return PageableExecutionUtils.getPage(
+                        content,
+                        pageable,
+                        () -> mongoTemplate.count(Query.of(query).limit(-1).skip(-1), Product.class))
                 .map(this::mapToProductResponse);
     }
 

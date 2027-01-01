@@ -3,6 +3,7 @@ package com.ecommerce.productservice.dto;
 import com.ecommerce.productservice.domain.ProductStatus;
 import lombok.Builder;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -22,4 +23,6 @@ public record ProductResponse(
         Instant createdAt,
         Instant updatedAt
 ) implements Serializable {
+    @Serial
+    private static final long serialVersionUID = 1L;
 }

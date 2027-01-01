@@ -382,6 +382,8 @@ class InventoryServiceTest {
                 .setQuantity(2)
                 .build();
 
+        when(stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.COMMITTED))
+                .thenReturn(false);
         when(stockReservationRepository.findAllByOrderIdAndStatus(orderId, ReservationStatus.RESERVED))
                 .thenReturn(List.of());
         when(stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.RELEASED))
@@ -400,4 +402,98 @@ class InventoryServiceTest {
         assertThat(reserved).isFalse();
         verify(inventoryRepository, never()).findByStockIdWithLock(any());
     }
+
+    @Test
+    @DisplayName("Резервирование (gRPC): возврат false при items == null без NPE")
+    void testReserveStockReturnsFalseWhenItemsNull() {
+        boolean reserved = inventoryService.reserveStock("order-null-items", null);
+
+        assertThat(reserved).isFalse();
+        verifyNoInteractions(inventoryRepository, stockReservationRepository);
+    }
+
+    @Test
+    @DisplayName("Резервирование (gRPC): пустой stockId или quantity <= 0 выбрасывает IllegalArgumentException")
+    void testReserveStockThrowsWhenInvalidStockIdOrNonPositiveQuantity() {
+        StockItem zeroQtyItem = StockItem.newBuilder()
+                .setStockId("SKU-100")
+                .setQuantity(0)
+                .build();
+        StockItem negativeQtyItem = StockItem.newBuilder()
+                .setStockId("SKU-100")
+                .setQuantity(-2)
+                .build();
+        StockItem blankStockIdItem = StockItem.newBuilder()
+                .setStockId("   ")
+                .setQuantity(1)
+                .build();
+
+        assertThatThrownBy(() -> inventoryService.reserveStock("order-1", List.of(zeroQtyItem)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> inventoryService.reserveStock("order-2", List.of(negativeQtyItem)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> inventoryService.reserveStock("order-3", List.of(blankStockIdItem)))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verifyNoInteractions(inventoryRepository, stockReservationRepository);
+    }
+
+    @Test
+    @DisplayName("Резервирование (gRPC): повторный/запоздалый вызов для уже COMMITTED заказа возвращает false")
+    void testReserveStockReturnsFalseWhenAlreadyCommitted() {
+        String orderId = "order-committed";
+        StockItem item = StockItem.newBuilder()
+                .setStockId("SKU-100")
+                .setQuantity(2)
+                .build();
+
+        when(stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.COMMITTED))
+                .thenReturn(true);
+
+        boolean reserved = inventoryService.reserveStock(orderId, List.of(item));
+
+        assertThat(reserved).isFalse();
+        verify(stockReservationRepository).lockByOrderId(orderId);
+        verify(inventoryRepository, never()).findByStockIdWithLock(any());
+        verify(stockReservationRepository, never()).save(any(StockReservation.class));
+    }
+
+    @Test
+    @DisplayName("SAGA: releaseStock для уже COMMITTED заказа не создаёт RELEASED tombstone")
+    void testReleaseStockDoesNotCreateTombstoneWhenAlreadyCommitted() {
+        String orderId = "order-committed-release";
+
+        when(stockReservationRepository.findAllByOrderIdAndStatus(orderId, ReservationStatus.RESERVED))
+                .thenReturn(List.of());
+        when(stockReservationRepository.existsByOrderIdAndStatus(orderId, ReservationStatus.COMMITTED))
+                .thenReturn(true);
+
+        inventoryService.releaseStock(orderId);
+
+        verify(stockReservationRepository).lockByOrderId(orderId);
+        verify(stockReservationRepository, never()).save(any(StockReservation.class));
+        verifyNoInteractions(inventoryRepository);
+    }
+
+    @Test
+    @DisplayName("InventoryItem.reserve и release: валидация неположительного количества")
+    void testInventoryItemReserveAndReleaseValidation() {
+        InventoryItem item = InventoryItem.builder()
+                .stockId("SKU-VALID")
+                .quantity(10)
+                .reservedQuantity(3)
+                .build();
+
+        assertThatThrownBy(() -> item.reserve(0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> item.reserve(-1))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> item.release(0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> item.release(-5))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(item.getReservedQuantity()).isEqualTo(3);
+    }
+
 }
