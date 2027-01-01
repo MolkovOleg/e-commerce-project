@@ -8,6 +8,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -123,5 +124,46 @@ class JwtAuthenticationFilterTest {
         assertThat(headers.getFirst(JwtAuthenticationFilter.USER_EMAIL_HEADER)).isEqualTo("real@example.com");
         assertThat(headers.getFirst(JwtAuthenticationFilter.USER_ROLES_HEADER))
                 .isEqualTo("ROLE_USER, ROLE_MANAGER");
+    }
+
+    @Test
+    @DisplayName("Токен без userId на защищённом пути отклоняется с 401")
+    void shouldRejectTokenWithoutUserIdOnProtectedPath() {
+        String tokenWithoutUserId = Jwts.builder()
+                .subject("real@example.com")
+                .claim("roles", List.of("ROLE_USER"))
+                .expiration(new Date(System.currentTimeMillis() + 60_000))
+                .signWith(signingKey)
+                .compact();
+
+        MockServerHttpRequest request = MockServerHttpRequest.post("/api/v1/orders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenWithoutUserId)
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        filter.filter(exchange, ex -> Mono.empty()).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    @DisplayName("Preflight OPTIONS запрос пропускается без токена")
+    void shouldAllowCorsPreflightOptionsWithoutToken() {
+        MockServerHttpRequest request = MockServerHttpRequest
+                .method(HttpMethod.OPTIONS, "/api/v1/orders")
+                .header(JwtAuthenticationFilter.USER_ROLES_HEADER, "ROLE_ADMIN")
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        filter.filter(exchange, ex -> {
+            forwarded.set(ex);
+            return Mono.empty();
+        }).block();
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(forwarded.get().getRequest().getHeaders()
+                .containsKey(JwtAuthenticationFilter.USER_ROLES_HEADER)).isFalse();
+
     }
 }

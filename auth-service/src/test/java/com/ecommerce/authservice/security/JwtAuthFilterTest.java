@@ -1,5 +1,7 @@
 package com.ecommerce.authservice.security;
 
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jwts;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.AfterEach;
@@ -21,7 +23,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -71,14 +72,15 @@ class JwtAuthFilterTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain filterChain = mock(FilterChain.class);
 
-        when(jwtService.isTokenValid("valid-jwt")).thenReturn(true);
-        when(jwtService.extractEmail("valid-jwt")).thenReturn("jwt@example.com");
-        when(jwtService.extractRoles("valid-jwt")).thenReturn(List.of(
-                "ROLE_USER", "ROLE_ADMIN"
-        ));
+        Claims claims = Jwts.claims()
+                .subject("jwt@example.com")
+                .build();
+        List<String> roles = List.of("ROLE_USER", "ROLE_ADMIN");
+
+        when(jwtService.parseClaimsIfValid("valid-jwt")).thenReturn(claims);
+        when(jwtService.extractRoles(claims)).thenReturn(roles);
 
         jwtAuthFilter.doFilter(request, response, filterChain);
-
 
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         assertThat(auth).isNotNull();
@@ -98,17 +100,16 @@ class JwtAuthFilterTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain filterChain = mock(FilterChain.class);
 
-        when(jwtService.isTokenValid("invalid-jwt")).thenReturn(false);
+        when(jwtService.parseClaimsIfValid("invalid-jwt")).thenReturn(null);
 
         jwtAuthFilter.doFilter(request, response, filterChain);
 
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
-        verify(jwtService, never()).extractEmail("invalid-jwt");
         verify(filterChain).doFilter(request, response);
     }
 
     @Test
-    @DisplayName("Если SecurityContext уже содержит аутентификацию, фильтр не перезаписывает её")
+    @DisplayName("Если SecurityContext уже содержит аутентификацию, фильтр не парсит токен")
     void shouldKeepExistingAuthenticationWhenAlreadyPresent() throws ServletException, IOException {
         UsernamePasswordAuthenticationToken existingAuth =
                 new UsernamePasswordAuthenticationToken("existing@example.com", null, List.of());
@@ -119,12 +120,10 @@ class JwtAuthFilterTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain filterChain = mock(FilterChain.class);
 
-        when(jwtService.isTokenValid("valid-jwt")).thenReturn(true);
-
         jwtAuthFilter.doFilter(request, response, filterChain);
 
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isSameAs(existingAuth);
-        verify(jwtService, never()).extractEmail("valid-jwt");
+        verifyNoInteractions(jwtService);
         verify(filterChain).doFilter(request, response);
     }
 }
