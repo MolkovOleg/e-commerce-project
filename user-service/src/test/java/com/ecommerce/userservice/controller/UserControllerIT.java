@@ -248,6 +248,24 @@ class UserControllerIT {
         assertThat(createdAddress).isNotNull();
         assertThat(createdAddress.city()).isEqualTo("London");
 
+        // Адрес с опциональными полями apartment = null, zipCode = null -> 201 Created
+        webClient.post()
+                .uri("/api/v1/users/{profileId}/addresses", userId)
+                .header("X-User-Id", userId.toString())
+                .header("X-User-Roles", Role.ROLE_USER.toString())
+                .bodyValue(new AddressRequest(
+                        "Russia",
+                        "Moscow",
+                        "Tverskaya",
+                        "1",
+                        null,
+                        null,
+                        false
+                ))
+                .exchange()
+                .expectStatus().isCreated();
+
+
         // Получение списка адресов
         webClient.get()
                 .uri("/api/v1/users/{profileId}/addresses", userId)
@@ -257,7 +275,7 @@ class UserControllerIT {
                 .expectStatus().isOk()
                 .expectBodyList(AddressResponse.class)
                 .value(addresses -> {
-                    assertThat(addresses).hasSize(1);
+                    assertThat(addresses).hasSize(2);
                     assertThat(addresses.getFirst().id()).isEqualTo(createdAddress.id());
                 });
 
@@ -286,7 +304,7 @@ class UserControllerIT {
     }
 
     @Test
-    @DisplayName("RBAC и валидация PATCH /roles: ROLE_USER -> 403, ROLE_GOD -> 400, ROLE_ADMIN -> 200 + Kafka")
+    @DisplayName("RBAC и валидация PATCH /roles: ROLE_USER -> 403, ROLE_GOD -> 400, null -> 400, ROLE_ADMIN -> 200 + Kafka")
     void shouldEnforceRbacValidationAndPublishKafkaOnUpdateRoles() {
         UUID userId = saveUserProfile("rbac@example.com", Set.of(Role.ROLE_USER)).getId();
 
@@ -305,6 +323,16 @@ class UserControllerIT {
                 .header("X-User-Roles", Role.ROLE_ADMIN.toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("{\"roles\": [\"ROLE_GOD\"]}")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody(ErrorResponse.class)
+                .value(error -> assertThat(error.status()).isEqualTo(400));
+
+        webClient.patch()
+                .uri("/api/v1/users/{profileId}/roles", userId)
+                .header("X-User-Roles", Role.ROLE_ADMIN.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"roles\": [null]}")
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectBody(ErrorResponse.class)
@@ -342,7 +370,7 @@ class UserControllerIT {
     private UserRolesUpdatedEvent consumeRolesUpdatedEvent(String expectedUserId) {
         Map<String, Object> consumerProps = KafkaTestUtils.consumerProps(
                 redpanda.getBootstrapServers(),
-                "test-user-consumer-" + UUID.randomUUID().toString(), "true");
+                "test-user-consumer-" + UUID.randomUUID(), "true");
         consumerProps.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         consumerProps.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         consumerProps.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, KafkaAvroDeserializer.class);

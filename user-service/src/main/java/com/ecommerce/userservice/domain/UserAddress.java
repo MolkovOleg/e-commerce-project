@@ -30,8 +30,8 @@ public class UserAddress {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @ManyToOne(fetch =  FetchType.LAZY, optional = false)
-    @JoinColumn(name = "user_id",  nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "user_id", nullable = false)
     private UserProfile userProfile;
 
     @Column(nullable = false, length = 100)
@@ -47,13 +47,13 @@ public class UserAddress {
     @Column(nullable = false, length = 20)
     private String building;
 
-    @Column(nullable = false, length = 20)
+    @Column(length = 20)
     private String apartment;
 
-    @Column(nullable = false, length = 20)
+    @Column(length = 20)
     private String zipCode;
 
-    @Column(name = "is_default", nullable = false, length = 20)
+    @Column(name = "is_default", nullable = false)
     @Builder.Default
-    private boolean isDefault =  false;
+    private boolean isDefault = false;
 }

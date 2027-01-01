@@ -34,6 +34,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -413,6 +414,17 @@ class AuthControllerIT {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody(String.class).isEqualTo("ok");
+
+        webClient.get()
+                .uri("/api/v1/test-admin")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + auth.accessToken())
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectBody(ErrorResponse.class)
+                .value(error -> {
+                    assertThat(error.status()).isEqualTo(403);
+                    assertThat(error.message()).isEqualTo("Access denied");
+                });
     }
 
 
@@ -423,6 +435,12 @@ class AuthControllerIT {
         @GetMapping("/api/v1/test-protected")
         public ResponseEntity<String> ping() {
             return ResponseEntity.ok("ok");
+        }
+
+        @PreAuthorize("hasRole('ADMIN')")
+        @GetMapping("/api/v1/test-admin")
+        public ResponseEntity<String> admin() {
+            return ResponseEntity.ok("admin ok");
         }
     }
 }
