@@ -23,6 +23,10 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -56,6 +60,9 @@ class NotificationServiceTest {
 
     @Mock
     private JavaMailSender mailSender;
+
+    @Mock
+    private MongoTemplate mongoTemplate;
 
     @InjectMocks
     private NotificationService notificationService;
@@ -331,8 +338,10 @@ class NotificationServiceTest {
                 .errorMessage("Rate limit exceeded")
                 .build();
 
-        when(logRepository.findTop50ByStatusOrderByCreatedAtAsc(NotificationStatus.RATE_LIMITED))
+        when(mongoTemplate.find(any(Query.class), eq(NotificationLog.class)))
                 .thenReturn(List.of(deferredLog));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(NotificationLog.class))).thenReturn(deferredLog);
         when(rateLimiter.tryAcquire("user-1", NotificationChannel.EMAIL))
                 .thenReturn(true);
 
@@ -370,8 +379,10 @@ class NotificationServiceTest {
                 .status(NotificationStatus.RATE_LIMITED)
                 .build();
 
-        when(logRepository.findTop50ByStatusOrderByCreatedAtAsc(NotificationStatus.RATE_LIMITED))
+        when(mongoTemplate.find(any(Query.class), eq(NotificationLog.class)))
                 .thenReturn(List.of(log1, log2));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(NotificationLog.class))).thenReturn(log1);
         when(rateLimiter.tryAcquire("user-1", NotificationChannel.EMAIL)).thenReturn(false);
 
         int sent = notificationService.retryLimitedNotifications();
@@ -379,7 +390,11 @@ class NotificationServiceTest {
         assertThat(sent).isZero();
         verify(rateLimiter, times(1)).tryAcquire("user-1", NotificationChannel.EMAIL);
         verifyNoInteractions(mailSender);
-        verify(logRepository, never()).save(any());
+        assertThat(log1.getStatus()).isEqualTo(NotificationStatus.RATE_LIMITED);
+        assertThat(log1.getNextRetryAt()).isNotNull();
+        verify(logRepository).save(log1);
+        verify(mongoTemplate, times(2)).updateMulti(any(Query.class), any(Update.class),
+                eq(NotificationLog.class));
     }
 
     @Test
@@ -409,8 +424,10 @@ class NotificationServiceTest {
                 .retryCount(4)
                 .build();
 
-        when(logRepository.findTop50ByStatusOrderByCreatedAtAsc(NotificationStatus.RATE_LIMITED))
+        when(mongoTemplate.find(any(Query.class), eq(NotificationLog.class)))
                 .thenReturn(List.of(firstFailLog, fifthFailLog));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(NotificationLog.class))).thenReturn(firstFailLog, fifthFailLog);
         when(rateLimiter.tryAcquire(anyString(), eq(NotificationChannel.EMAIL))).thenReturn(true);
         doThrow(new MailSendException("SMTP unavailable"))
                 .when(mailSender).send(any(SimpleMailMessage.class));
@@ -420,10 +437,116 @@ class NotificationServiceTest {
         assertThat(sent).isZero();
         assertThat(firstFailLog.getRetryCount()).isEqualTo(1);
         assertThat(firstFailLog.getStatus()).isEqualTo(NotificationStatus.RATE_LIMITED);
+        assertThat(firstFailLog.getProcessingStartedAt()).isNull();
+        assertThat(firstFailLog.getNextRetryAt()).isNotNull();
 
         assertThat(fifthFailLog.getRetryCount()).isEqualTo(5);
         assertThat(fifthFailLog.getStatus()).isEqualTo(NotificationStatus.FAILED);
+        assertThat(fifthFailLog.getProcessingStartedAt()).isNull();
+        assertThat(fifthFailLog.getNextRetryAt()).isNull();
         verify(logRepository, times(2)).save(any(NotificationLog.class));
+    }
+
+    @Test
+    @DisplayName("Пустой recipientEmail: сохраняет FAILED без обращения к Rate Limiter и SMTP")
+    void processOrderCreatedShouldMarkEmailFailedWithoutRateLimiterWhenEmailIsEmpty() {
+        OrderCreatedEvent event = OrderCreatedEvent.newBuilder()
+                .setEventId("event-no-email")
+                .setOrderId("order-300")
+                .setUserId("user-300")
+                .setUserEmail("  ")
+                .setTotalAmount("900.00")
+                .setItems(Collections.emptyList())
+                .setStatus("RESERVED")
+                .setCreatedAt(Instant.now())
+                .build();
+
+        NotificationTemplate emailTemplate = NotificationTemplate.builder()
+                .type(NotificationType.ORDER_CREATED)
+                .channel(NotificationChannel.EMAIL)
+                .subjectTemplate("Order #{{orderId}}")
+                .bodyTemplate("Total: {{totalAmount}}")
+                .build();
+
+        when(templateRepository.findAllByTypeAndActiveTrue(NotificationType.ORDER_CREATED))
+                .thenReturn(List.of(emailTemplate));
+        when(logRepository.existsByEventIdAndChannel(event.getEventId(), emailTemplate.getChannel()))
+                .thenReturn(Boolean.FALSE);
+
+        notificationService.processOrderCreated(event);
+
+        ArgumentCaptor<NotificationLog> logCaptor = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logRepository).save(logCaptor.capture());
+
+        NotificationLog savedLog = logCaptor.getValue();
+        assertThat(savedLog.getStatus()).isEqualTo(NotificationStatus.FAILED);
+        assertThat(savedLog.getErrorMessage()).isEqualTo("Recipient email is empty");
+        verifyNoInteractions(rateLimiter, mailSender);
+    }
+
+    @Test
+    @DisplayName("Доотправка: пропускает запись, если её уже захватила другая реплика")
+    void retryLimitedNotificationsShouldSkipWhenAlreadyClaimedByAnotherInstance() {
+        NotificationLog defferedLog = NotificationLog.builder()
+                .id("log-claimed-elsewhere")
+                .eventId("event-9")
+                .userId("user-9")
+                .recipientEmail("buyer@example.com")
+                .channel(NotificationChannel.EMAIL)
+                .subject("Subj")
+                .body("Body")
+                .status(NotificationStatus.RATE_LIMITED)
+                .build();
+
+        when(mongoTemplate.find(any(Query.class), eq(NotificationLog.class)))
+                .thenReturn(List.of(defferedLog));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(NotificationLog.class))).thenReturn(null);
+        int sent = notificationService.retryLimitedNotifications();
+
+        assertThat(sent).isZero();
+        verifyNoInteractions(rateLimiter, mailSender);
+        verify(logRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("renderTemplate: однопроходная подстановка не раскрывает плейсхолдеры и символы $ из значений")
+    void processOrderStatusChangedShouldNotReinterpolatePlaceholderInsideVariableValue() {
+        OrderStatusChangedEvent event = OrderStatusChangedEvent.newBuilder()
+                .setEventId("event-tpl-1")
+                .setOrderId("order-77")
+                .setUserId("user-77")
+                .setUserEmail("buyer@example.com")
+                .setOldStatus("RESERVED")
+                .setNewStatus("CANCELLED")
+                .setReason("See {{orderId}} and refund $50")
+                .setUpdatedAt(Instant.now())
+                .build();
+
+        NotificationTemplate emailTemplate = NotificationTemplate.builder()
+                .type(NotificationType.ORDER_STATUS_CHANGED)
+                .channel(NotificationChannel.EMAIL)
+                .subjectTemplate("Status: {{newStatus}}")
+                .bodyTemplate("Order #{{orderId}}. Reason: {{reason}}")
+                .build();
+
+        when(templateRepository.findAllByTypeAndActiveTrue(NotificationType.ORDER_STATUS_CHANGED))
+                .thenReturn(List.of(emailTemplate));
+        when(logRepository.existsByEventIdAndChannel("event-tpl-1", NotificationChannel.EMAIL))
+                .thenReturn(Boolean.FALSE);
+        when(rateLimiter.tryAcquire("user-77", NotificationChannel.EMAIL))
+                .thenReturn(Boolean.TRUE);
+
+        notificationService.processOrderStatusChanged(event);
+
+        ArgumentCaptor<NotificationLog> logCaptor = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logRepository).save(logCaptor.capture());
+
+        NotificationLog savedLog = logCaptor.getValue();
+        assertThat(logCaptor.getValue().getStatus()).isEqualTo(NotificationStatus.SENT);
+        assertThat(logCaptor.getValue().getBody())
+                .isEqualTo("Order #order-77. Reason: See {{orderId}} and refund $50");
+        verify(mailSender).send(any(SimpleMailMessage.class));
     }
 }
 

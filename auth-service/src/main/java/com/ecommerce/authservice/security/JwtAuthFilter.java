@@ -1,5 +1,6 @@
 package com.ecommerce.authservice.security;
 
+import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,22 +36,20 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
         final String authHeader = request.getHeader(AUTHORIZATION_HEADER);
 
-
         // Проверка наличия заголовка и его начало (должен начинаться с "Bearer ") иначе пропускаем
-        if (!StringUtils.hasText(authHeader) || !authHeader.startsWith(BEARER_PREFIX)) {
+        if (!StringUtils.hasText(authHeader)
+                || !authHeader.startsWith(BEARER_PREFIX)
+                || SecurityContextHolder.getContext().getAuthentication() != null) {
             filterChain.doFilter(request, response);
             return;
         }
 
         final String jwtToken = authHeader.substring(BEARER_PREFIX.length());
+        Claims claims = jwtService.parseClaimsIfValid(jwtToken);
 
-        // Валидация токена и проверки пользователя на аутентификацию
-        if (jwtService.isTokenValid(jwtToken) &&
-                SecurityContextHolder.getContext().getAuthentication() == null) {
-            String email = jwtService.extractEmail(jwtToken);
-            List<String> roles = jwtService.extractRoles(jwtToken);
-
-            List<SimpleGrantedAuthority> authorities = roles.stream()
+        if (claims != null && StringUtils.hasText(claims.getSubject())) {
+            String email = claims.getSubject();
+            List<SimpleGrantedAuthority> authorities = jwtService.extractRoles(claims).stream()
                     .map(SimpleGrantedAuthority::new)
                     .toList();
 
@@ -63,7 +62,6 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                     );
 
             authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-
             SecurityContextHolder.getContext().setAuthentication(authToken);
         }
         filterChain.doFilter(request, response);

@@ -44,7 +44,6 @@ public class LeakyBucketRateLimiterTest {
                 anyList(),
                 any(),
                 any(),
-                any(),
                 any()
         )).thenReturn(1L);
 
@@ -59,7 +58,6 @@ public class LeakyBucketRateLimiterTest {
                 anyList(),
                 any(),
                 any(),
-                any(),
                 any()
         )).thenReturn(0L);
 
@@ -72,7 +70,6 @@ public class LeakyBucketRateLimiterTest {
         when(redisTemplate.execute(
                 ArgumentMatchers.<RedisScript<Long>>any(),
                 anyList(),
-                any(),
                 any(),
                 any(),
                 any()
@@ -90,7 +87,6 @@ public class LeakyBucketRateLimiterTest {
                 anyList(),
                 any(),
                 any(),
-                any(),
                 any()
         )).thenReturn(1L);
 
@@ -101,7 +97,6 @@ public class LeakyBucketRateLimiterTest {
         verify(redisTemplate, times(2)).execute(
                 ArgumentMatchers.<RedisScript<Long>>any(),
                 keysCaptor.capture(),
-                any(),
                 any(),
                 any(),
                 any()

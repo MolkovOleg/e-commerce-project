@@ -160,9 +160,6 @@ class ProductServiceTest {
                 List.of("check update")
         );
 
-        product.setName(request.name());
-        product.setImages(request.images());
-
         when(productRepository.save(any(Product.class))).thenReturn(product);
 
         ProductResponse updatedResponse = productService.updateProduct("prod-123", request);
@@ -228,8 +225,6 @@ class ProductServiceTest {
 
         when(mongoTemplate.find(any(Query.class), eq(Product.class)))
                 .thenReturn(List.of(product));
-        when(mongoTemplate.count(any(Query.class), eq(Product.class)))
-                .thenReturn(1L);
 
         Page<ProductResponse> result = productService.getPublicCatalog(
                 "Smartphones",
@@ -258,8 +253,6 @@ class ProductServiceTest {
 
         when(mongoTemplate.find(any(Query.class), eq(Product.class)))
                 .thenReturn(List.of(product));
-        when(mongoTemplate.count(any(Query.class), eq(Product.class)))
-                .thenReturn(1L);
 
         Page<ProductResponse> result = productService.getPublicCatalog(
                 null,

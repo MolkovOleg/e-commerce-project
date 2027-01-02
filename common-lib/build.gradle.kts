@@ -31,6 +31,7 @@ dependencies {
 
     compileOnly(libs.logstash.logback.encoder)
     compileOnly(libs.spring.boot.starter.actuator)
+    compileOnly("org.springframework.data:spring-data-commons")
 }
 
 avro {

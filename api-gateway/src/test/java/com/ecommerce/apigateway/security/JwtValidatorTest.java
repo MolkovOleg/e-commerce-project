@@ -60,15 +60,26 @@ class JwtValidatorTest {
         String token = Jwts.builder()
                 .subject("test-user@example.com")
                 .claim("userId", "user-uuid-12345")
-                .claim("roles", List.of("ROLE_USER, ROLE_ADMIN"))
+                .claim("roles", List.of("ROLE_USER", "ROLE_ADMIN"))
                 .expiration(new Date(System.currentTimeMillis() + 60_000))
                 .signWith(signingKey)
                 .compact();
 
         assertThat(jwtValidator.extractUserId(token)).isEqualTo("user-uuid-12345");
         assertThat(jwtValidator.extractEmail(token)).isEqualTo("test-user@example.com");
-        assertThat(jwtValidator.extractRoles(token)).containsExactly("ROLE_USER, ROLE_ADMIN");
+        assertThat(jwtValidator.extractRoles(token)).containsExactly("ROLE_USER", "ROLE_ADMIN");
     }
 
+    @Test
+    @DisplayName("Токен без expiration отклоняется без NPE")
+    void testTokenWithoutExpirationReturnsFalse() {
+        String tokenWithoutExp = Jwts.builder()
+                .subject("test-user@example.com")
+                .claim("userId", "123")
+                .signWith(signingKey)
+                .compact();
 
+        assertThat(jwtValidator.isTokenValid(tokenWithoutExp)).isFalse();
+        assertThat(jwtValidator.parseClaimsIfValid(tokenWithoutExp)).isNull();
+    }
 }

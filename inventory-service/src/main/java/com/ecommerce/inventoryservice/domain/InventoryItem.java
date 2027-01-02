@@ -62,6 +62,9 @@ public class InventoryItem {
     }
 
     public void reserve(int amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("Reserve amount must be positive");
+        }
         if (!isAvailable(amount)) {
             throw new IllegalStateException("Not enough stock for stockId=" + stockId);
         }
@@ -69,6 +72,9 @@ public class InventoryItem {
     }
 
     public void release(int amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("Release amount must be positive");
+        }
         this.reservedQuantity = Math.max(0, this.reservedQuantity - amount);
     }
 

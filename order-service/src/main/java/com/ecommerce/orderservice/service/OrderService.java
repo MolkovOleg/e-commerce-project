@@ -29,8 +29,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -56,8 +58,8 @@ public class OrderService {
     private final InventoryGrpcClient inventoryGrpcClient;
     private final ProductClient productClient;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate transactionTemplate;
 
-    @Transactional
     public OrderResponse createOrder(UUID userId, CreateOrderRequest request) {
         return this.createOrder(userId, "", request);
     }
@@ -66,11 +68,10 @@ public class OrderService {
      * Создание заказа: SAGA + Transactional Outbox
      * Сохраняет userEmail на самом заказе для последующих уведомлений о смене статуса
      */
-    @Transactional
     public OrderResponse createOrder(UUID userId, String userEmail, CreateOrderRequest request) {
         log.info("Starting order creation for userId={}, itemsCount={}", userId, request.items().size());
 
-        // 1. Создание сущности заказа и его товаров
+        // 1. Создание сущности заказа и его товаров (расчет цен вне транзакции БД)
         UUID orderId = UUID.randomUUID();
         Order order = Order.builder()
                 .id(orderId)
@@ -85,7 +86,7 @@ public class OrderService {
 
             // Валидация товара в каталоге и получение актуальной цены из product-service
             ProductDetailsResponse product = productClient.getPublishedProduct(itemReq.stockId());
-            BigDecimal itemPrice = product.price();
+            BigDecimal itemPrice = product.price().setScale(2, RoundingMode.HALF_UP);
 
             // Fail-fast проверка цены позиции до обращения к складу: защита колонки order_items.price NUMERIC(12, 2)
             if (itemPrice.compareTo(MAX_ORDER_AMOUNT) > 0) {
@@ -100,7 +101,9 @@ public class OrderService {
 
             order.addItem(item);
 
-            BigDecimal itemTotal = itemPrice.multiply(BigDecimal.valueOf(itemReq.quantity()));
+            BigDecimal itemTotal = itemPrice
+                    .multiply(BigDecimal.valueOf(itemReq.quantity()))
+                    .setScale(2, RoundingMode.HALF_UP);
             totalAmount = totalAmount.add(itemTotal);
 
             // Fail-fast защита от переполнения колонки orders.total_amount NUMERIC(12, 2) до вызова gRPC
@@ -109,65 +112,71 @@ public class OrderService {
             }
         }
 
-        order.setTotalAmount(totalAmount);
+        order.setTotalAmount(totalAmount.setScale(2, RoundingMode.HALF_UP));
 
-        // 2. SAGA действие: Синхронный вызов inventory-service по gRPC
+        // 2. SAGA действие: Синхронный вызов inventory-service по gRPC (вне транзакции БД)
         boolean stockReserved;
         try {
             stockReserved = inventoryGrpcClient.reserveStock(orderId.toString(), order.getItems());
         } catch (ServiceUnavailableException ex) {
-            // При DEADLINE_EXCEEDED сервер склада мог успеть зафиксировать бронь перед обрывом,
-            // поэтому фиксируем отложенную компенсацию в отдельной транзакции REQUIRES_NEW (текущая откатится)
-            if (isDeadlineExceeded(ex)) {
-                log.warn("gRPC DEADLINE_EXCEEDED for orderId={}. Scheduling RELEASE_STOCK compensation", orderId);
+            // При таймауте или обрыву сервер склада мог успеть зафиксировать бронь перед обрывом,
+            // поэтому фиксируем отложенную компенсацию в Outbox
+            if (isAmbiguousGrpcFailure(ex)) {
+                log.warn("Ambiguous gRPC failure for orderId={}. Scheduling RELEASE_STOCK compensation", orderId);
                 outboxCompensationService.scheduleReleaseStock(orderId.toString());
             }
             throw ex;
         }
 
+        // Выполняем сохранения не удачной попытки резервации заказа в Outbox в транзакции
         if (!stockReserved) {
-            log.warn("SAGA: Inventory reservation failed for orderId={}. Cancelling order...", orderId);
+            return transactionTemplate.execute(txStatus -> {
+                log.warn("SAGA: Inventory reservation failed for orderId={}. Cancelling order...", orderId);
 
-            order.setStatus(OrderStatus.CANCELLED);
-            order.setCancelReason("Insufficient stock or unavailable");
+                order.setStatus(OrderStatus.CANCELLED);
+                order.setCancelReason("Insufficient stock or unavailable");
 
-            Order savedCancelledOrder = orderRepository.save(order);
-            saveOrderStatusChangedOutboxMessage(
-                    savedCancelledOrder,
-                    OrderStatus.NEW.name(),
-                    OrderStatus.CANCELLED.name(),
-                    savedCancelledOrder.getCancelReason()
-            );
-            return mapToOrderResponse(savedCancelledOrder);
-        }
-
-        // Страховка на случай отката транзакции уже на этапе финального COMMIT за пределами блока try/catch.
-        // AtomicBoolean гарантирует однократный вызов компенсации (либо в catch, либо в afterCompletion)
-        AtomicBoolean compensationTriggered = new AtomicBoolean(false);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCompletion(int status) {
-                    if (status == STATUS_ROLLED_BACK && compensationTriggered.compareAndSet(false, true)) {
-                        log.warn("Transaction rolled back for orderId={}, triggering SAGA compensation", orderId);
-                        compensateStockRelease(orderId.toString());
-                    }
-                    TransactionSynchronization.super.afterCompletion(status);
-                }
+                Order savedCancelledOrder = orderRepository.save(order);
+                saveOrderStatusChangedOutboxMessage(
+                        savedCancelledOrder,
+                        OrderStatus.NEW.name(),
+                        OrderStatus.CANCELLED.name(),
+                        savedCancelledOrder.getCancelReason()
+                );
+                return mapToOrderResponse(savedCancelledOrder);
             });
         }
 
-        // Принудительный flush() отправляет SQL в БД внутри try/catch, чтобы ошибки ограничений БД
-        // (например, CHECK или FK) были перехвачены и вызвали SAGA-компенсацию на складе
+        // 3. Короткая транзакция БД после успешного резервирования.
+        // AtomicBoolean гарантирует однократный вызов компенсации
+        // (либо при исключении из tx, либо в afterCompletion внешней tx)
+        AtomicBoolean compensationTriggered = new AtomicBoolean(false);
         try {
-            order.setStatus(OrderStatus.RESERVED);
-            Order reservedOrder = orderRepository.saveAndFlush(order);
-            log.info("Order successfully created and reserved with orderId={}", reservedOrder.getId());
+            return transactionTemplate.execute(txStatus -> {
+                if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCompletion(int status) {
+                            if (status != STATUS_COMMITTED &&
+                                    compensationTriggered.compareAndSet(false, true)) {
+                                log.warn("Transaction did not commit (status={}) for orderId={}, triggering SAGA compensation",
+                                        status, orderId);
+                                compensateStockRelease(orderId.toString());
+                            }
+                            TransactionSynchronization.super.afterCompletion(status);
+                        }
+                    });
+                }
 
-            savedOrderCreatedOutboxMessage(reservedOrder);
-            outboxMessageRepository.flush();
+                order.setStatus(OrderStatus.RESERVED);
+                Order reservedOrder = orderRepository.saveAndFlush(order);
+                log.info("Order successfully created and reserved with orderId={}", reservedOrder.getId());
 
-            return mapToOrderResponse(reservedOrder);
+                savedOrderCreatedOutboxMessage(reservedOrder);
+                outboxMessageRepository.flush();
+
+                return mapToOrderResponse(reservedOrder);
+            });
         } catch (Exception ex) {
             log.error("Failed to save order with orderId={} in DB after stock reservation. Use SAGA compensation", orderId, ex);
             if (compensationTriggered.compareAndSet(false, true)) {
@@ -224,7 +233,12 @@ public class OrderService {
         Order savedOrder = orderRepository.save(order);
 
         // 3. Сохраняем событие об изменение статуса в Outbox
-        saveOrderStatusChangedOutboxMessage(savedOrder, oldStatus.name(), OrderStatus.CANCELLED.name(), reason);
+        saveOrderStatusChangedOutboxMessage(
+                savedOrder,
+                oldStatus.name(),
+                OrderStatus.CANCELLED.name(),
+                savedOrder.getCancelReason()
+        );
         log.info("Order {} cancelled successfully", orderId);
         return mapToOrderResponse(savedOrder);
     }
@@ -409,14 +423,18 @@ public class OrderService {
     }
 
     /**
-     * Проверяет цепочку причин исключения на gRPC DEADLINE_EXCEEDED (превышение 3с таймаута).
+     * Проверяет цепочку причин исключения (превышение 3с таймаута).
      */
-    private boolean isDeadlineExceeded(Throwable ex) {
+    private boolean isAmbiguousGrpcFailure(Throwable ex) {
         Throwable current = ex;
         while (current != null) {
-            if (current instanceof StatusRuntimeException statusEx
-                    && statusEx.getStatus().getCode() == Status.Code.DEADLINE_EXCEEDED) {
-                return true;
+            if (current instanceof StatusRuntimeException statusEx) {
+                Status.Code code = statusEx.getStatus().getCode();
+                if (code == Status.Code.DEADLINE_EXCEEDED
+                        || code == Status.Code.UNKNOWN
+                        || code == Status.Code.CANCELLED) {
+                    return true;
+                }
             }
             current = current.getCause();
         }

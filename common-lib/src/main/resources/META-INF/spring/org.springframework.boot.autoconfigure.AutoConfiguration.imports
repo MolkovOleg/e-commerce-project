@@ -1,2 +1,3 @@
 com.ecommerce.common.exception.GlobalExceptionHandler
+com.ecommerce.common.exception.SpringDataExceptionHandler
 com.ecommerce.common.observability.ObservabilityFilterAutoConfiguration

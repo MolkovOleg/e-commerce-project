@@ -14,6 +14,7 @@ import java.time.Instant;
 
 @Document(collection = "notification_logs")
 @CompoundIndex(name = "user_created_idx", def = "{'userId': 1, 'createdAt': -1}")
+@CompoundIndex(name = "status_created_idx", def = "{'status': 1, 'createdAt': 1}")
 @CompoundIndex(name = "event_channel_unique_idx", def = "{'eventId': 1, 'channel': -1}", unique = true)
 @Getter
 @Setter
@@ -43,8 +44,11 @@ public class NotificationLog {
 
     private String body;
 
-    @Indexed(name = "status_idx")
     private NotificationStatus status;
+
+    private Instant processingStartedAt;
+
+    private Instant nextRetryAt;
 
     private String errorMessage;
 

@@ -1,6 +1,7 @@
 package com.ecommerce.apigateway.filter;
 
 import com.ecommerce.apigateway.security.JwtValidator;
+import io.jsonwebtoken.Claims;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -47,6 +48,10 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             return false;
         }
 
+        if (HttpMethod.OPTIONS.equals(method)) {
+            return true;
+        }
+
         if (PUBLIC_PATH_PREFIXES.stream().anyMatch(prefix -> matchesPrefix(path, prefix))) {
             return true;
         }
@@ -79,8 +84,9 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         if (isPublicRequest(method, path)) {
             if (StringUtils.hasText(authHeader) && authHeader.startsWith(BEARER_PREFIX)) {
                 String token = authHeader.substring(BEARER_PREFIX.length());
-                if (jwtValidator.isTokenValid(token)) {
-                    return chain.filter(enrichWithUserHeaders(cutExchange, cutRequest, token));
+                Claims claims = jwtValidator.parseClaimsIfValid(token);
+                if (claims != null && StringUtils.hasText(claims.get("userId", String.class))) {
+                    return chain.filter(enrichWithUserHeaders(cutExchange, cutRequest, claims));
                 }
             }
             return chain.filter(cutExchange);
@@ -93,28 +99,29 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         }
 
         String token = authHeader.substring(BEARER_PREFIX.length());
+        Claims claims = jwtValidator.parseClaimsIfValid(token);
 
-        if (!jwtValidator.isTokenValid(token)) {
-            log.warn("Invalid or expired JWT token for path: {}", path);
+        if (claims == null || !StringUtils.hasText(claims.get("userId", String.class))) {
+            log.warn("Invalid, expired or incomplete JWT token for path: {}", path);
             return onError(cutExchange);
         }
 
         // 4. Теперь инжектируем проверенные заголовки из подписанного JWT
-        return chain.filter(enrichWithUserHeaders(cutExchange, cutRequest, token));
+        return chain.filter(enrichWithUserHeaders(cutExchange, cutRequest, claims));
     }
 
     private ServerWebExchange enrichWithUserHeaders(
             ServerWebExchange exchange,
             ServerHttpRequest request,
-            String token) {
+            Claims claims) {
 
-        String userId = jwtValidator.extractUserId(token);
-        String email = jwtValidator.extractEmail(token);
-        List<String> roles = jwtValidator.extractRoles(token);
-        String rolesHeaders = roles != null ? String.join(", ", roles) : "";
+        String userId = claims.get("userId", String.class);
+        String email = claims.getSubject();
+        List<String> roles = jwtValidator.extractRoles(claims);
+        String rolesHeaders = String.join(", ", roles);
 
         ServerHttpRequest mutatedRequest = request.mutate()
-                .header(USER_ID_HEADER, userId != null ? userId : "")
+                .header(USER_ID_HEADER, userId)
                 .header(USER_EMAIL_HEADER, email != null ? email : "")
                 .header(USER_ROLES_HEADER, rolesHeaders)
                 .build();

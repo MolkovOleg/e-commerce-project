@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -60,7 +61,9 @@ class ProductControllerIT {
         productRepository.deleteAll();
         RedisConnectionFactory connectionFactory = redisTemplate.getConnectionFactory();
         if (connectionFactory != null) {
-            connectionFactory.getConnection().serverCommands().flushDb();
+            try (RedisConnection connection = connectionFactory.getConnection()) {
+                connection.serverCommands().flushDb();
+            }
         }
     }
 
@@ -155,6 +158,15 @@ class ProductControllerIT {
                 "Business laptop",
                 "laptops",
                 new BigDecimal("2500.00"),
+                null,
+                null
+        ));
+
+        ProductResponse computer = createProductAsManager(new ProductCreateRequest(
+                "Asus TUF",
+                "Gaming laptop",
+                "Computer",
+                new BigDecimal("5500.00"),
                 null,
                 null
         ));

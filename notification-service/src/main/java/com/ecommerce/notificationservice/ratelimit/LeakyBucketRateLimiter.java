@@ -21,16 +21,17 @@ public class LeakyBucketRateLimiter {
             local key = KEYS[1]
             local capacity = tonumber(ARGV[1])
             local leak_rate = tonumber(ARGV[2])
-            local now = tonumber(ARGV[3])
-            local ttl = tonumber(ARGV[4])
+            local ttl = tonumber(ARGV[3])
+            local redis_time = redis.call('TIME')
+            local now = tonumber(redis_time[1]) + (tonumber(redis_time[2]) / 1000000.0)
             local data = redis.call('HMGET', key, 'water', 'last_leak')
             local water = tonumber(data[1])
             local last_leak = tonumber(data[2])
             if not water or not last_leak then
                 water = 0
                 last_leak = now
-            else
-                local elapsed = math.max(0, now - last_leak)
+            elseif now > last_leak then
+                local elapsed = now - last_leak
                 water = math.max(0, water - (elapsed * leak_rate))
                 last_leak = now
             end
@@ -40,8 +41,6 @@ public class LeakyBucketRateLimiter {
                 redis.call('EXPIRE', key, ttl)
                 return 1
             else
-                redis.call('HSET', key, 'water', tostring(water), 'last_leak', tostring(last_leak))
-                redis.call('EXPIRE', key, ttl)
                 return 0
             end
             """;
@@ -72,15 +71,12 @@ public class LeakyBucketRateLimiter {
         String key = REDIS_KEY_PREFIX + userId + ":" + channel.name();
         List<String> keys = Collections.singletonList(key);
 
-        double nowInSeconds = System.currentTimeMillis() / 1000.0;
-
         try {
             Long result = redisTemplate.execute(
                     redisScript,
                     keys,
                     String.valueOf(capacity),
                     String.valueOf(leakRatePerSecond),
-                    String.valueOf(nowInSeconds),
                     String.valueOf(KEY_TTL_SECONDS)
             );
 

@@ -85,4 +85,17 @@ class JwtServiceTest {
         assertThat(jwtService.isTokenValid("not.a.jwt")).isFalse();
         assertThat(jwtService.isTokenValid("")).isFalse();
     }
+
+    @Test
+    @DisplayName("Токен без expiration отклоняется без NPE")
+    void shouldReturnFalseWhenExpirationMissing() {
+        String tokenWithoutExp = Jwts.builder()
+                .subject("noexp@example.com")
+                .signWith(Keys.hmacShaKeyFor(Base64.getDecoder().decode(SECRET)))
+                .compact();
+
+        assertThat(jwtService.isTokenValid(tokenWithoutExp)).isFalse();
+        assertThat(jwtService.parseClaimsIfValid(tokenWithoutExp)).isNull();
+    }
+
 }

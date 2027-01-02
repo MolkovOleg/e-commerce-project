@@ -10,6 +10,7 @@ import com.ecommerce.orderservice.dto.outbox.OrderStatusChangedPayload;
 import com.ecommerce.orderservice.grpc.InventoryGrpcClient;
 import com.ecommerce.orderservice.repository.OutboxMessageRepository;
 import com.ecommerce.orderservice.service.OrderService;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -92,20 +93,29 @@ public class OutboxScheduler {
                 Thread.currentThread().interrupt();
             }
 
-            int nextRetry = message.getRetryCount() + 1;
-            long backoffSeconds = calculateBackoffSeconds(nextRetry);
-
-            // Не переводим в вечный FAILED: оставляем PENDING с экспоненциальным бэкоффом до 60с
-            message.setRetryCount(nextRetry);
-            message.setStatus(OutboxStatus.PENDING);
-            message.setNextRetryAt(Instant.now().plusSeconds(backoffSeconds));
-            message.setErrorMessage(ex.getMessage() != null
+            outboxTraceHelper.markCurrentSpanError(ex);
+            String errorText = ex.getMessage() != null
                     ? ex.getMessage()
-                    : ex.getClass().getSimpleName()
-            );
+                    : ex.getClass().getSimpleName();
+            message.setErrorMessage(errorText);
 
-            log.warn("Failed to process outbox message id={} (retry #{}), next retry in {}s: {}",
-                    message.getId(), nextRetry, backoffSeconds, message.getErrorMessage());
+            if (ex instanceof JsonProcessingException || ex instanceof IllegalArgumentException) {
+                // Несовместимая ошибка контракта/формата: переводим в FAILED, чтобы не блокировать очередь PENDING
+                message.setStatus(OutboxStatus.FAILED);
+                message.setProcessedAt(Instant.now());
+                log.error("Non-retryable outbox error for message id={}, marking FAILED: {}",
+                        message.getId(), errorText);
+            } else {
+                int nextRetry = message.getRetryCount() + 1;
+                long backoffSeconds = calculateBackoffSeconds(nextRetry);
+
+                // Не переводим в вечный FAILED: оставляем PENDING с экспоненциальным бэкоффом до 60с
+                message.setRetryCount(nextRetry);
+                message.setStatus(OutboxStatus.PENDING);
+                message.setNextRetryAt(Instant.now().plusSeconds(backoffSeconds));
+                log.warn("Failed to process outbox message id={} (retry #{}), next retry in {}s: {}",
+                        message.getId(), nextRetry, backoffSeconds, message.getErrorMessage());
+            }
         }
         outboxMessageRepository.save(message);
     }
